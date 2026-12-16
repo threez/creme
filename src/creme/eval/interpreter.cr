@@ -499,20 +499,19 @@ module Creme
     # modules/scheme/base.cr) — leaving it true here would silently hand
     # guest code a working base environment no matter what allowed_libraries
     # said.
-    # library_search_path defaults to ["./modules"] (not []) even here:
-    # gating which libraries a guest program may reach is allowed_libraries'
-    # job alone, not library_search_path's — plenty of R7RS standard names
-    # (e.g. (scheme inexact)) are thin file-based frontends bundled with the
-    # interpreter itself now (see modules/scheme/*.sld), not guest-supplied
-    # files, so a host that widens allowed_libraries to name one must still
-    # be able to actually resolve it.
+    # library_search_path defaults to [] : the bundled libraries a host
+    # compiled in (src/creme/library/) are embedded in the binary and resolve
+    # without it (see eval/embedded.cr). It used to default to ["./modules"],
+    # which read .sld files relative to the host's working directory, where
+    # any modules/ directory, even one the guest could write, would shadow
+    # the bundled libraries.
     def self.sandboxed(
       allowed_libraries : Array(String) = [] of String,
       max_steps : Int32? = 100_000,
       max_eval_depth : Int32 = DEFAULT_MAX_EVAL_DEPTH,
       guard_catches_execution_limit_errors : Bool = false,
       guard_catches_exit : Bool = false,
-      library_search_path : Array(String) = ["./modules"],
+      library_search_path : Array(String) = [] of String,
       stdout : IO = IO::Memory.new,
       stdin : IO = IO::Memory.new,
       stderr : IO = IO::Memory.new,

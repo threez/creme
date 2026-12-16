@@ -8,6 +8,8 @@
 # register_module calls' returns are the export list, so there is no
 # hand-maintained subset constant.
 
+require "../creme/math"
+
 module Creme::R7RS::InexactExtra
   extend self
   include Creme::BuiltinHelpers

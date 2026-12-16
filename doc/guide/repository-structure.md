@@ -11,6 +11,7 @@ same language.
 | `src/` | The native creme interpreter/compiler/VM and Crystal-implemented builtin libraries (~99 `.cr` files). |
 | `modules/` | The Scheme-level standard library, written in Scheme (`.sld` = Scheme library definitions). |
 | `icecreme/` | The standalone, self-hosting C11 bytecode VM (C sources, autoconf build, vendored deps, bytecode seeds). |
+| `scripts/` | Build-time tools: `gen_libs.cr` (`make libs`) writes `src/creme/library/` from `modules/`. |
 | `spec/` | Test suite: Crystal specs (`spec/scheme/…`) and Scheme specs (`spec/creme/*.scm`). |
 | `examples/` | 50+ numbered, runnable `.scm` example programs, plus a C host-embedding example. |
 | `competition/` | Cross-language benchmark/demo harness (creme vs Guile, Racket, Lua, Node, Go, Ruby, C, …). |
@@ -24,10 +25,19 @@ same language.
 
 ## `src/` — the native implementation
 
-Entry points: `src/main.cr` (CLI dispatch and process lifecycle), `src/creme.cr`
-(library require root), `src/creme/runner.cr` (pure `run_source`/`run_file`
-entry points; also handles `#lang` dialect selection). The rest is organized by
-subsystem under `src/creme/`:
+Entry points: `src/main.cr` (CLI dispatch and process lifecycle), the library
+require roots (`src/creme.cr` for everything, `src/creme/core.cr` for the
+interpreter and R7RS-small, `src/creme/runtime.cr` for the bare interpreter),
+`src/creme/runner.cr` (pure `run_source`/`run_file` entry points; also handles
+`#lang` dialect selection). The rest is organized by subsystem under
+`src/creme/`:
+
+- **`library/`** — **generated** by `make libs` (`scripts/gen_libs.cr`): one
+  file per bundled library (`library/json.cr` for `(creme json)`,
+  `library/scheme/char.cr` for `(scheme char)`), which requires what the
+  library imports and embeds its `.sld` source. `bundled.cr` is the generated
+  name → require index; `eval/embedded.cr` holds the embedded sources at run
+  time. `spec/scheme/libgen_spec.cr` fails when they are out of date.
 
 - **`read/`** — front end: `lexer.cr` (source → tokens), `reader.cr` (tokens →
   s-expressions).

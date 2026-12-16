@@ -44,7 +44,7 @@ programs under [`examples/`](examples/).
   system, Raft consensus, an FFI bridge, and more.
 - Two backends: the native Crystal interpreter, and **icecreme**, a
   standalone self-hosting C11 bytecode VM.
-- Embed it as a Crystal library, or link `libcreme.a` into a C program.
+- Embed it as a Crystal library, compiling in only the libraries you use (`require "creme/core"`, `require "creme/library/json"`), or link `libcreme.a` into a C program.
 - Ruby-flavored conveniences: a `(dialect ruby)` naming layer and a
   `#lang (creme syntax ruby)` concrete-syntax dialect.
 

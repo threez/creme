@@ -21,6 +21,7 @@
 # comment for why): never a live X509*/X509_REQ* held persistently.
 # ===========================================================================
 
+require "./pkey"
 require "jose"
 
 lib LibCrypto

@@ -13,6 +13,11 @@
 # diffing its output against Crystal's own native pipeline before any of
 # this is pointed at icecreme (which has its own, much narrower, opcode/value
 # support — see icecreme/README.md).
+#
+# (creme builtin zstd) because ChunkDeserializer decompresses the chunk body.
+
+require "./zstd"
+
 module Creme::Builtins::BootstrapLibrary
   extend self
   include Creme::BuiltinHelpers

@@ -46,16 +46,17 @@ module Creme
     end
 
     # Every library name the interpreter currently knows about (space-joined,
-    # e.g. "list sql", "scheme base") — everything registered so far, whether
-    # via a Crystal-native installer or a previously-imported .sld file.
+    # e.g. "creme sql", "scheme base") — everything registered so far, whether
+    # via a Crystal-native installer or a previously-imported .sld file, plus
+    # every embedded library this program was compiled with (embedded.cr).
     # Doesn't enumerate not-yet-imported file-based libraries discoverable
     # under library_search_path (unlike the old require-era
     # available_modules, which eagerly globbed *.scm — .sld resolution is
     # by exact name, not directory listing, so there's nothing to glob).
     # Useful for building a deny-list-style allowlist, e.g.
-    # `interp.available_libraries - ["list process", "list file", "list sql", "list env"]`.
+    # `interp.available_libraries - ["creme process", "creme file", "creme sql", "creme env"]`.
     def available_libraries : Array(String)
-      (@libraries.keys + @pending_libraries.keys).uniq.map { |name| SchemeLibrary.library_name_string(name) }
+      ((@libraries.keys + @pending_libraries.keys).map { |name| SchemeLibrary.library_name_string(name) } + Embedded.library_names).uniq
     end
 
     # An already-registered library's own export alist (external name ->
@@ -163,13 +164,20 @@ module Creme
     # lexing, matching #!fold-case's documented effect. Pushes/pops the
     # resolved file's own directory onto @load_dirs for the duration of the
     # yielded block, so relative paths nested inside the included file (a
-    # further include, or a relative import) resolve correctly.
+    # further include, or a relative import) resolve correctly. Inside an
+    # embedded library (see embedded.cr) the directory is an embedded one,
+    # and the file comes from the embedded sources too.
     private def read_include_file(filename : String, fold_case : Bool, &) : Nil
       dir = @load_dirs.last?
-      path = dir ? File.join(dir, filename) : filename
-      raise SchemeRuntimeError.new("include: #{filename}: file not found") unless File.exists?(path)
-      resolved = File.realpath(path)
-      source = File.read(resolved)
+      if dir && (key = Embedded.key_in(dir, filename))
+        source = Embedded[key]? || raise SchemeRuntimeError.new("include: #{filename}: file not found")
+        resolved = File.join(Embedded::ROOT, key)
+      else
+        path = dir ? File.join(dir, filename) : filename
+        raise SchemeRuntimeError.new("include: #{filename}: file not found") unless File.exists?(path)
+        resolved = File.realpath(path)
+        source = File.read(resolved)
+      end
       source = source.downcase if fold_case
       forms = Reader.read_all(source, resolved)
       @load_dirs << File.dirname(resolved)
@@ -254,26 +262,39 @@ module Creme
         raise SchemeRuntimeError.new("import: library (#{SchemeLibrary.library_name_string(name)}) is not permitted")
       end
       construct_pending_library(name) || load_library_file(name) ||
-        raise SchemeRuntimeError.new("import: unknown library (#{SchemeLibrary.library_name_string(name)})")
+        raise SchemeRuntimeError.new("import: unknown library (#{SchemeLibrary.library_name_string(name)})#{Embedded.missing_hint(SchemeLibrary.library_name_string(name))}")
     end
 
-    # Resolves (a b c) -> "a/b/c.sld" searched across @library_search_path,
-    # parallel to require.cr's find_in_module_search_path/load_scheme_module.
-    # A .sld file must contain exactly one top-level (define-library ...)
-    # form whose name matches the requested name.
-    private def load_library_file(name : Array(String)) : SchemeLibrary?
+    # Finds (a b c)'s "a/b/c.sld" source: in the first @library_search_path
+    # directory that has the file, else among the embedded sources (see
+    # embedded.cr). Returns the source and the path it is read from, an
+    # "(embedded)/a/b/c.sld" one for an embedded library.
+    private def library_source(name : Array(String)) : {String, String}?
       relative = File.join(name) + ".sld"
       path = @library_search_path.each do |dir|
         candidate = File.join(dir, relative)
         break candidate if File.exists?(candidate)
       end
-      return unless path.is_a?(String)
-      resolved = File.realpath(path)
+      if path.is_a?(String)
+        resolved = File.realpath(path)
+        return {File.read(resolved), resolved}
+      end
+      Embedded[relative]?.try { |source| {source, File.join(Embedded::ROOT, relative)} }
+    end
+
+    # Resolves (a b c) -> "a/b/c.sld" searched across @library_search_path,
+    # then the embedded sources, parallel to require.cr's
+    # find_in_module_search_path/load_scheme_module.
+    # A .sld file must contain exactly one top-level (define-library ...)
+    # form whose name matches the requested name.
+    private def load_library_file(name : Array(String)) : SchemeLibrary?
+      relative = File.join(name) + ".sld"
+      source, resolved = library_source(name) || return
 
       raise SchemeRuntimeError.new("import: circular library dependency: (#{SchemeLibrary.library_name_string(name)})") if @libraries_loading.includes?(name)
       @libraries_loading << name
       begin
-        forms = Reader.read_all(File.read(resolved), resolved)
+        forms = Reader.read_all(source, resolved)
         raise SchemeRuntimeError.new("import: #{relative}: expected exactly one (define-library ...) form") unless forms.size == 1
         form = forms[0]
         unless form.is_a?(Cons) && (head = form.car).is_a?(SchemeSym) && head.name == "define-library"
@@ -333,14 +354,9 @@ module Creme
     # instead of compiling+running.
     def library_body_forms_for_icecreme(name : Array(String)) : Array(SchemeValue)?
       relative = File.join(name) + ".sld"
-      path = @library_search_path.each do |dir|
-        candidate = File.join(dir, relative)
-        break candidate if File.exists?(candidate)
-      end
-      return unless path.is_a?(String)
-      resolved = File.realpath(path)
+      source, resolved = library_source(name) || return
 
-      forms = Reader.read_all(File.read(resolved), resolved)
+      forms = Reader.read_all(source, resolved)
       return unless forms.size == 1
       form = forms[0]
       return unless form.is_a?(Cons) && (head = form.car).is_a?(SchemeSym) && head.name == "define-library"

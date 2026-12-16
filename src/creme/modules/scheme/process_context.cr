@@ -9,6 +9,9 @@
 # Creme::Builtins::EnvVars (modules/creme/env.cr). Every export is derived
 # from a register_module return, so there is no hand-maintained subset list.
 
+require "../creme/env"
+require "../creme/process"
+
 module Creme::R7RS::ProcessContext
   extend self
   include Creme::BuiltinHelpers

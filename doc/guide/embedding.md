@@ -13,21 +13,70 @@ dependencies:
 ```
 
 ```crystal
-require "creme"
+require "creme/core"         # the interpreter and R7RS-small
+require "creme/library/json" # (creme json): add the libraries you use
 
 # auto_import_base: false — a script must (import (scheme base) ...)
 # itself, matching strict R7RS; this is what src/main.cr uses for both
 # file and piped-stdin execution. Omit it (or pass true) for a REPL-style
 # session where (scheme base)/(scheme write) should already be in scope.
 interp = Creme::Interpreter.new(auto_import_base: false)
-Creme.run_source(interp, "(import (scheme base)) (+ 1 2)")
+Creme.run_source(interp, %[(import (scheme base) (creme json)) (json-read "[1, 2]")])
 Creme.run_file(interp, "script.scm")
 ```
 
 `Creme.run_source`/`Creme.run_file` are pure library entry points with no
 STDOUT/STDERR/process-exit side effects. The rest of this guide covers the
-additional building blocks: injecting host data, reading results back as native
-Crystal types, registering host callbacks, sandboxing, and execution limits.
+additional building blocks: choosing which libraries to compile in, injecting
+host data, reading results back as native Crystal types, registering host
+callbacks, sandboxing, and execution limits.
+
+## Compiling in only what you need
+
+Every library creme bundles has its own `require`, named after the library:
+
+| Require | Compiles in |
+|---|---|
+| `require "creme/core"` | the interpreter and every R7RS-small library: `(scheme base)`, `(scheme char)`, `(scheme inexact)`, `(scheme file)`, ... |
+| `require "creme/library/json"` | `(creme json)`, plus core and every library it imports |
+| `require "creme/library/syntax/ruby"` | `(creme syntax ruby)`: drop the leading `creme`, the rest is the path |
+| `require "creme/library/scheme/char"` | `(scheme char)` (core has it already) |
+| `require "creme"` | everything, as the `creme` CLI uses it |
+| `require "creme/runtime"` | the bare interpreter: only what `auto_import_base` pre-binds, no importable library at all |
+
+A library's require pulls in what that library needs and nothing else, so the
+native libraries and shards a program links follow from the libraries it uses:
+`creme/core` with `(creme string)`, `(creme regex)` and `(creme json)` links
+only what Crystal's standard library already does (gmp, pcre2, bdw-gc), while
+`(creme zstd)` adds libzstd, `(creme sql)` SQLite, `(creme ffi)` libffi and its
+shim, `(creme jose)`/`(creme pkey)`/`(creme x509)`/`(creme cipher)` OpenSSL, and
+`(creme tui)`, `(creme raft)`, `(creme mux)`, `(creme radix)` their shards.
+`require "creme"` links all of them, and two of them need an object file that
+creme's Makefile builds and `shards install` does not (see
+[Known caveats](known-caveats.md)).
+
+Importing a bundled library the program did not require fails with an error
+that names the missing require:
+
+```
+import: unknown library (creme abbrev): it is bundled with creme but not compiled into this program; add `require "creme/library/abbrev"`
+```
+
+The files under `src/creme/library/` are generated from `modules/` by `make libs`
+(see [Repository structure](repository-structure.md)).
+
+## Libraries without `modules/` on disk
+
+A bundled library is written in Scheme (a `.sld` file under `modules/`, often a
+thin frontend over a Crystal-native `(creme builtin ...)` family). Its require
+embeds that source, and every file it `include`s, in the binary at compile
+time, so `(import (scheme base))` or `(import (creme json))` works in a host
+program installed anywhere, with an empty `library_search_path`.
+
+`library_search_path` is still read first: a library found in one of its
+directories wins over the embedded copy. The `creme` CLI passes `./modules`, so
+an edited `.sld` takes effect without a rebuild; a host can put its own
+libraries there the same way.
 
 ## Injecting host data and isolating calls
 
@@ -39,11 +88,14 @@ template render — without state leaking between calls:
 interp = Creme::Interpreter.new
 
 rows.each do |row|
-  bindings = {"name" => Creme.to_scheme(row.name), "age" => Creme.to_scheme(row.age)} of String => Creme::SchemeValue
-  result = Creme.run_source(interp, "(> age 18)", bindings: bindings)
+  result = Creme.run_source(interp, "(> age 18)", bindings: {"name" => row.name, "age" => row.age})
   puts Creme.truthy?(result)
 end
 ```
+
+A binding's value is plain Crystal data (anything `Creme.to_scheme` converts:
+strings, numbers, booleans, `nil`, arrays, hashes, `JSON::Any`, ...) or a
+`Creme::SchemeValue`; keys are strings or symbols.
 
 - Neither given: evaluates against `interp.global`, same as always — a script's own top-level `define`s persist for later calls (handy for a REPL-style session).
 - `bindings` given: evaluates against a fresh, isolated child of `interp.global` (or of `parent`, if also given), seeded with the bindings and discarded after the call — nothing leaks into `interp.global` or a later call, even an empty `{}` counts as "isolate this call."
@@ -122,8 +174,16 @@ implicitly allowed, so guest code needs it listed explicitly if it's expected to
 `.sandboxed` to opt back into pre-binding those two (still bypassing
 `allowed_libraries`, since that binding happens at construction, before any
 script runs). `interp.available_libraries` lists every library name the
-interpreter currently knows about, for building a deny-list
+interpreter currently knows about, the embedded ones included, for building a
+deny-list
 (`interp.available_libraries - ["creme process", "creme file", "creme sql", "creme env"]`).
+Compiling in only the libraries guest code may use (see
+[Compiling in only what you need](#compiling-in-only-what-you-need)) narrows
+the surface further: a library the program never required cannot be
+imported, whatever `allowed_libraries` says.
+`.sandboxed` defaults `library_search_path` to `[]`: the bundled libraries
+are embedded, and a search path relative to the host's working directory
+would let any `modules/` directory there shadow them.
 `interp.stdout` (an `IO`) redirects/captures/suppresses
 `display`/`write`/`newline`/`print`/`println` output — swap in an `IO::Memory`
 per render to capture a template's printed output, or just to keep guest code

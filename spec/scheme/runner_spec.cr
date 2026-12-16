@@ -171,3 +171,23 @@ describe "#lang" do
     Creme.run_source(interp, "(+ 1 2)").as(Creme::SchemeInt).value.should eq(3_i64)
   end
 end
+
+describe "Creme.run_source with plain Crystal bindings" do
+  it "converts each value with Creme.to_scheme" do
+    interp = Creme::Interpreter.new
+    result = Creme.run_source(interp, %[(string-append name "!")], bindings: {"name" => "Ada"})
+    result.as(Creme::SchemeStr).value.should eq("Ada!")
+  end
+
+  it "takes mixed values, nested data and symbol keys" do
+    interp = Creme::Interpreter.new
+    bindings = {:n => 41, :tags => ["a", "b"], :on => true}
+    Creme.from_scheme(Creme.run_source(interp, "(list (+ n 1) tags on)", bindings: bindings)).should eq([42_i64, ["a", "b"], true])
+  end
+
+  it "still takes SchemeValues as they are" do
+    interp = Creme::Interpreter.new
+    bindings = {"x" => Creme::SchemeInt.new(1_i64)} of String => Creme::SchemeValue
+    Creme.run_source(interp, "(+ x 1)", bindings: bindings).as(Creme::SchemeInt).value.should eq(2_i64)
+  end
+end

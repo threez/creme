@@ -1,4 +1,4 @@
-.PHONY: all clean fmt fmtcheck lint fix docs spec creme-spec creme-spec-icecreme icecreme bench bench-md version tag
+.PHONY: all clean fmt fmtcheck libs libs-check lint fix docs spec creme-spec creme-spec-icecreme icecreme bench bench-md version tag
 
 all: clean fmt lint docs spec
 
@@ -7,6 +7,17 @@ fmt:
 
 fmtcheck:
 	crystal tool format --check
+
+# One file per bundled library under src/creme/library/ (plus the index
+# src/creme/bundled.cr), so an embedding host requires only the libraries it
+# needs: regenerated from modules/**/*.sld by scripts/gen_libs.cr. Run it after
+# adding a library, renaming one or changing what it imports or includes;
+# spec/scheme/libgen_spec.cr fails until you do.
+libs:
+	crystal run scripts/gen_libs.cr
+
+libs-check:
+	crystal run scripts/gen_libs.cr -- --check
 
 # rfc8439's NEON C extension (aarch64 only) isn't built by `shards install`;
 # compile it once so `crystal spec`/`shards build` can link against it. Always
