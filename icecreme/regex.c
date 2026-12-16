@@ -128,6 +128,40 @@ static Value bi_regexp_search(VM *vm, Value *args, int nargs) {
   return groups;
 }
 
+/* (regexp-match-positions rx s [start]) -- where the first match at or
+ * after index start (default 0) is: a list of (start . end) pairs, the
+ * whole match first, then one per group (#f for a group that did not take
+ * part); #f when nothing matches. Native's indices are characters; these
+ * are bytes, as everywhere in icecreme's strings (its substring takes
+ * them). */
+static Value bi_regexp_match_positions(VM *vm, Value *args, int nargs) {
+  if (nargs < 2 || nargs > 3 || args[1].tag != T_STR) creme_abort("regexp-match-positions: expected (regexp string [start])");
+  pcre2_code *re = regex_arg(args[0], "regexp-match-positions");
+  int len = args[1].aux;
+  int64_t start = nargs > 2 ? creme_arg_int(args, nargs, 2, "regexp-match-positions") : 0;
+  if (start < 0 || start > len) creme_abort("regexp-match-positions: start %lld is outside the string", (long long)start);
+  pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
+  int rc = pcre2_match(re, (PCRE2_SPTR)args[1].as.chars, (PCRE2_SIZE)len, (PCRE2_SIZE)start, 0, md, match_ctx());
+  if (rc < 0) {
+    pcre2_match_data_free(md);
+    return v_bool(0);
+  }
+  PCRE2_SIZE *ov = pcre2_get_ovector_pointer(md);
+  int npairs = (int)pcre2_get_ovector_count(md);
+  uint32_t groups = 0;
+  pcre2_pattern_info(re, PCRE2_INFO_CAPTURECOUNT, &groups);
+  if ((int)groups + 1 < npairs) npairs = (int)groups + 1;
+  Value list = v_nil();
+  for (int i = npairs - 1; i >= 0; i--) {
+    PCRE2_SIZE gs = ov[2 * i], ge = ov[2 * i + 1];
+    Value pos = (i >= rc || gs == PCRE2_UNSET) ? v_bool(0)
+                                               : creme_cons(vm, v_int((int64_t)gs), v_int((int64_t)ge));
+    list = creme_cons(vm, pos, list);
+  }
+  pcre2_match_data_free(md);
+  return list;
+}
+
 static Value bi_regexp_extract(VM *vm, Value *args, int nargs) {
   if (nargs != 2 || args[1].tag != T_STR) creme_abort("regexp-extract: expected (regexp string)");
   pcre2_code *re = regex_arg(args[0], "regexp-extract");
@@ -258,6 +292,7 @@ void creme_register_regex_builtins(VM *vm) {
   creme_register_builtin(vm, "regexp?", bi_regexp_p);
   creme_register_builtin(vm, "regexp-search", bi_regexp_search);
   creme_register_builtin(vm, "regexp-extract", bi_regexp_extract);
+  creme_register_builtin(vm, "regexp-match-positions", bi_regexp_match_positions);
   creme_register_builtin(vm, "regexp-replace", bi_regexp_replace);
   creme_register_builtin(vm, "regexp-replace-all", bi_regexp_replace_all);
   creme_register_builtin(vm, "regexp-split", bi_regexp_split);
