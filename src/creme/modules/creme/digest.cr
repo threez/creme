@@ -43,6 +43,28 @@ module Creme::Builtins::Digest
     SchemeStr.new(::Digest::SHA512.hexdigest(digest_bytes_arg(args[0], "digest-sha512")))
   end
 
+  # (digest-file path [algorithm]) -> the hex digest of a file's bytes, read
+  # in 1 MB pieces (a file of any size); algorithm md5, sha1, sha256 (the
+  # default), sha384 or sha512.
+  DIGEST_FILE_ALGORITHMS = {"md5" => "MD5", "sha1" => "SHA1", "sha256" => "SHA256", "sha384" => "SHA384", "sha512" => "SHA512"}
+
+  @[Creme::SchemeFn("digest-file", min: 1, max: 2)]
+  def digest_file(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    path = digest_str_arg(args[0], "digest-file")
+    algorithm = args[1]?.try { |a| a.is_a?(SchemeSym) ? a.name : raise SchemeRuntimeError.new("digest-file: expected an algorithm symbol, got #{a.write_string}") } || "sha256"
+    name = DIGEST_FILE_ALGORITHMS[algorithm]? || raise SchemeRuntimeError.new("digest-file: unknown algorithm #{algorithm} (md5, sha1, sha256, sha384, sha512)")
+    digest = OpenSSL::Digest.new(name)
+    buffer = Bytes.new(1 << 20)
+    File.open(path, "rb") do |file|
+      while (n = file.read(buffer)) > 0
+        digest.update(buffer[0, n])
+      end
+    end
+    SchemeStr.new(digest.final.hexstring)
+  rescue ex : File::Error
+    raise SchemeRuntimeError.new("digest-file: #{ex.message}")
+  end
+
   @[Creme::SchemeFn("hmac-sha256", min: 2, max: 2)]
   def hmac_sha256(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
     key = digest_bytes_arg(args[0], "hmac-sha256")
@@ -75,6 +97,16 @@ module Creme::Builtins::Digest
     SchemeStr.new(Base64.decode_string(s))
   rescue ex : Base64::Error
     raise SchemeRuntimeError.new("base64-decode: invalid base64: #{ex.message}")
+  end
+
+  # (base64-decode-bytes s) -> the decoded bytes as a bytevector (base64-decode
+  # gives a string, which cannot hold every byte). The standard and the
+  # URL-safe alphabet, padding optional; any other character is an error.
+  @[Creme::SchemeFn("base64-decode-bytes", min: 1, max: 1)]
+  def base64_decode_bytes(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    SchemeBlob.new(Base64.decode(digest_str_arg(args[0], "base64-decode-bytes")))
+  rescue ex : Base64::Error
+    raise SchemeRuntimeError.new("base64-decode-bytes: invalid base64: #{ex.message}")
   end
 
   private def digest_str_arg(v : SchemeValue, who : String) : String

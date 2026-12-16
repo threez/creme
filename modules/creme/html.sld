@@ -133,6 +133,21 @@
 ;;   (import (creme table) (creme html))
 ;;   (table->string rows aligns (table-style html-style 'header 1))
 ;;
+;; Reading HTML text:
+;;   (html-unescape s)                       — s with every character
+;;                                      reference replaced as HTML5 reads
+;;                                      them (the same answers as Python's
+;;                                      html.unescape): named ones from the
+;;                                      full table ((creme html-entities)),
+;;                                      also the legacy names without ";"
+;;                                      and the longest known name at the
+;;                                      start of an unknown one ("&notit;"
+;;                                      -> "\xac;it;"); &#n; and &#xh;, with the
+;;                                      code points HTML5 replaces (&#150;
+;;                                      -> "\x2013;") or drops; a surrogate or a
+;;                                      number past #x10FFFF is U+FFFD.
+;;                                      Anything else stays as it is.
+;;
 ;; Not auto-imported anywhere — every script that wants any of this must
 ;; (import (creme html)) explicitly, same as any other file-based library.
 ;; ===========================================================================
@@ -140,8 +155,8 @@
 (define-library (creme html)
   (export html-document->string html-document-write! html-escape html-fold html-merge-pieces
           html-pieces->body html-render html-style html->string html-tag html-text html-void-tag
-          html! html-write! write-dynamic-attr)
-  (import (scheme base) (scheme write) (creme string) (creme css))
+          html! html-write! write-dynamic-attr html-unescape)
+  (import (scheme base) (scheme write) (creme string) (creme css) (creme regex) (creme html-entities))
   (begin
     (define html-escape-table
       (list (cons #\& "&amp;") (cons #\< "&lt;") (cons #\> "&gt;") (cons #\" "&quot;") (cons #\' "&#39;")))
@@ -162,6 +177,45 @@
     ;; *interpreted* pass, is what actually wins here.)
     (define (html-escape s)
       (string-translate s html-escape-table))
+
+    ;; ---- character references ---------------------------------------------
+
+    (define charref-rx (regexp "&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\x0c; <&#;]{1,32};?)"))
+
+    ;; ref: a reference without its "&"
+    (define (charref-text ref)
+      (if (char=? (string-ref ref 0) #\#)
+          (let* ((hex (and (> (string-length ref) 1) (memv (string-ref ref 1) '(#\x #\X))))
+                 (digits (regexp-replace (regexp ";\\z") "" (substring ref (if hex 2 1) (string-length ref))))
+                 (num (string->number digits (if hex 16 10))))
+            (cond ((html-charref-replacement num))
+                  ((or (<= #xD800 num #xDFFF) (> num #x10FFFF)) (string (integer->char #xFFFD)))
+                  ((html-charref-dropped? num) "")
+                  (else (string (integer->char num)))))
+          (or (html-entity ref)
+              ;; the longest known name at the start, as for "&notit;"
+              (let loop ((end (- (string-length ref) 1)))
+                (if (<= end 1)
+                    (string-append "&" ref)
+                    (let ((text (html-entity (substring ref 0 end))))
+                      (if text
+                          (string-append text (substring ref end (string-length ref)))
+                          (loop (- end 1)))))))))
+
+    (define (html-unescape s)
+      (if (not (string-contains? s "&"))
+          s
+          (let ((out (open-output-string)))
+            (let loop ((start 0))
+              (let ((m (regexp-match-positions charref-rx s start)))
+                (if m
+                    (begin
+                      (write-string (substring s start (caar m)) out)
+                      (write-string (charref-text (substring s (+ (caar m) 1) (cdar m))) out)
+                      (loop (cdar m)))
+                    (begin
+                      (write-string (substring s start (string-length s)) out)
+                      (get-output-string out))))))))
 
     ;; ---- port-based builders ----------------------------------------------
 

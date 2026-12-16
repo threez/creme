@@ -17,6 +17,22 @@ describe "digest module" do
     w(%((digest-sha256 "hello"))).should eq(%("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"))
   end
 
+  it "hashes a file of any size, in pieces" do
+    path = File.tempname("digest", ".bin")
+    begin
+      File.write(path, "abc")
+      w(%((digest-file "#{path}"))).should eq(%("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
+      w(%((digest-file "#{path}" 'md5))).should eq(%("900150983cd24fb0d6963f7d28e17f72"))
+      bytes = Bytes.new(3 << 20) { |i| (i % 251).to_u8 }
+      File.write(path, bytes)
+      w(%((digest-file "#{path}" 'sha512))).should eq(%("#{Digest::SHA512.hexdigest(bytes)}"))
+      expect_raises(Creme::SchemeRuntimeError, /unknown algorithm/) { run(%((digest-file "#{path}" 'crc32))) }
+      expect_raises(Creme::SchemeRuntimeError, /digest-file: /) { run(%((digest-file "#{path}.missing"))) }
+    ensure
+      File.delete?(path)
+    end
+  end
+
   it "hashes with sha384, sha512" do
     w(%((digest-sha384 "abc")))
       .should eq(%("cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"))
@@ -47,6 +63,15 @@ describe "digest module" do
     expect_raises(Creme::SchemeRuntimeError, /base64-decode: invalid base64/) do
       run(%((base64-decode "not valid base64!!")))
     end
+  end
+
+  it "decodes base64 to a bytevector, any byte, either alphabet, padding optional" do
+    w(%((base64-decode-bytes "/+8="))).should eq("#u8(255 239)")
+    w(%((base64-decode-bytes "_-8"))).should eq("#u8(255 239)")
+    w(%((base64-decode-bytes "QUJD"))).should eq("#u8(65 66 67)")
+    w(%((base64-decode-bytes ""))).should eq("#u8()")
+    expect_raises(Creme::SchemeRuntimeError, /base64-decode-bytes: invalid base64/) { run(%((base64-decode-bytes "QUJDR"))) }
+    expect_raises(Creme::SchemeRuntimeError, /base64-decode-bytes: invalid base64/) { run(%((base64-decode-bytes "QU*D"))) }
   end
 
   it "raises on non-string arguments" do
