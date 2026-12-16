@@ -7,9 +7,145 @@
 
 require "json"
 
+# Plain data: JSON as most programs want to read it. An object is an alist
+# with symbol keys, `((id . 7) (title . "x"))`; an array is a list, so
+# map/filter/length work on it directly; null is #f. (json-read keeps
+# creme's own mapping: vectors, string keys, null as '().)
+#
+# Back to JSON, a proper list whose elements are all pairs with symbol cars
+# is an object (the first occurrence of a key wins), any other list or a
+# vector an array, '() an empty array, a symbol a string. A lone pair with
+# a symbol car, (k . v), is a one-key object; another dotted list, such as
+# ("a" . "b"), an array of its parts. A procedure, or anything else that is
+# not data, is null. Keys are symbols, not strings, so rows a program builds
+# itself, (list "Fix" 3), stay arrays.
+module Creme::JsonData
+  extend self
+
+  # What (creme data)'s json-empty-object is: written as {}, which '() (an
+  # empty array) cannot say.
+  EMPTY_OBJECT = SchemeBox.new("json-empty-object", 0, "#<json-empty-object>")
+
+  # `exact`: null reads as the eof object (what (creme data) calls json-null) and {} as EMPTY_OBJECT, so writing
+  # the data back gives the same JSON; otherwise null is #f and {} is '(), as most programs want.
+  def to_data(v : JSON::Any, exact : Bool = false) : SchemeValue
+    case raw = v.raw
+    when Nil     then exact ? EOF : FALSE
+    when Bool    then SchemeBool.of(raw)
+    when Int64   then Creme.to_scheme(raw)
+    when Float64 then Creme.to_scheme(raw)
+    when String  then SchemeStr.new(raw)
+    when Array(JSON::Any)
+      Creme.a_to_list(raw.map { |e| to_data(e, exact) })
+    when Hash(String, JSON::Any)
+      return EMPTY_OBJECT if exact && raw.empty?
+      Creme.a_to_list(raw.map { |k, e| Cons.new(SchemeSym.of(k), to_data(e, exact)).as(SchemeValue) })
+    else
+      FALSE
+    end
+  end
+
+  def to_json(v : SchemeValue) : JSON::Any
+    case v
+    when SchemeNil    then JSON::Any.new([] of JSON::Any)
+    when SchemeVector then JSON::Any.new(v.value.map { |e| to_json(e) })
+    when Cons         then pair_to_json(v)
+    when SchemeBox    then v.tag == "json-empty-object" ? JSON::Any.new({} of String => JSON::Any) : JSON::Any.new(nil)
+    else                   scalar_to_json(v)
+    end
+  end
+
+  private def scalar_to_json(v : SchemeValue) : JSON::Any
+    case v
+    when SchemeBool     then JSON::Any.new(v.value?)
+    when SchemeInt      then JSON::Any.new(v.value)
+    when SchemeBigInt   then JSON::Any.new(v.value.to_s)
+    when SchemeFloat    then float(v.value)
+    when SchemeRational then float(v.numerator.to_f / v.denominator.to_f)
+    when SchemeStr      then JSON::Any.new(v.value)
+    when SchemeSym      then JSON::Any.new(v.name)
+    when SchemeChar     then JSON::Any.new(v.value.to_s)
+    else                     JSON::Any.new(nil)
+    end
+  end
+
+  private def float(f : Float64) : JSON::Any
+    f.finite? ? JSON::Any.new(f) : JSON::Any.new(f.to_s)
+  end
+
+  # (1 2 . 3) as [1, 2, 3].
+  private def dotted_parts(v : Cons) : Array(SchemeValue)
+    parts = [] of SchemeValue
+    rest = v.as(SchemeValue)
+    while rest.is_a?(Cons)
+      parts << rest.car
+      rest = rest.cdr
+    end
+    parts << rest unless rest.is_a?(SchemeNil)
+    parts
+  end
+
+  private def pair_to_json(v : Cons) : JSON::Any
+    unless Creme.proper_list?(v)
+      if (key = v.car).is_a?(SchemeSym) && !v.cdr.is_a?(Cons)
+        return JSON::Any.new({key.name => to_json(v.cdr)})
+      end
+      return JSON::Any.new(dotted_parts(v).map { |e| to_json(e) })
+    end
+    elems = Creme.list_to_a(v)
+    if elems.all? { |e| e.is_a?(Cons) && e.car.is_a?(SchemeSym) }
+      hash = {} of String => JSON::Any
+      elems.each do |e|
+        pair = e.as(Cons)
+        key = pair.car.as(SchemeSym).name
+        hash[key] = to_json(pair.cdr) unless hash.has_key?(key)
+      end
+      JSON::Any.new(hash)
+    else
+      JSON::Any.new(elems.map { |e| to_json(e) })
+    end
+  end
+end
+
 module Creme::Builtins::JsonLibrary
   extend self
   include Creme::BuiltinHelpers
+
+  # (json->data string) -> plain data (see Creme::JsonData).
+  # (json->data string 'exact) keeps null and {} apart from false and [].
+  @[Creme::SchemeFn("json->data", min: 1, max: 2)]
+  def json_to_data(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    s = args[0]
+    raise SchemeRuntimeError.new("json->data: expected string, got #{s.write_string}") unless s.is_a?(SchemeStr)
+    exact = false
+    if mode = args[1]?
+      unless mode.is_a?(SchemeSym) && mode.name == "exact"
+        raise SchemeRuntimeError.new("json->data: expected 'exact, got #{mode.write_string}")
+      end
+      exact = true
+    end
+    Creme::JsonData.to_data(JSON.parse(s.value), exact)
+  rescue ex : JSON::ParseException
+    raise SchemeRuntimeError.new("json->data: invalid json: #{ex.message}")
+  end
+
+  # (data->json value) -> a JSON string; (data->json value 'pretty)
+  # indents it.
+  # (json-empty-object) -> the value data->json writes as {}.
+  @[Creme::SchemeFn("json-empty-object", min: 0, max: 0)]
+  def json_empty_object(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    Creme::JsonData::EMPTY_OBJECT.as(SchemeValue)
+  end
+
+  @[Creme::SchemeFn("data->json", min: 1, max: 2)]
+  def data_to_json(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    json = Creme::JsonData.to_json(args[0])
+    pretty = args[1]?
+    if pretty && !(pretty.is_a?(SchemeSym) && pretty.name == "pretty")
+      raise SchemeRuntimeError.new("data->json: the second argument is 'pretty, got #{pretty.write_string}")
+    end
+    SchemeStr.new(pretty ? json.to_pretty_json : json.to_json)
+  end
 
   @[Creme::SchemeFn("json-read", min: 1, max: 1)]
   def json_read(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue

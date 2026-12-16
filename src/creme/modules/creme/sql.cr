@@ -10,6 +10,7 @@
 # object into an alist of (key . value) conses.
 # ===========================================================================
 
+require "./csv"
 require "db"
 require "sqlite3"
 
@@ -75,37 +76,53 @@ module Creme::Builtins::SqlLibrary
   # (so a script that parameterizes pool sizes doesn't need a special case
   # for the ":memory:" path) but has no effect, since ":memory:" is always
   # exactly one connection shared by both roles.
+  # (sql-open path ['reader n] ['writer n] ['read-only #t])
+  #
+  # 'read-only #t opens an existing file for reading only, as a tool that
+  # looks into another program's database should: no writer pool, the
+  # file's journal mode left as it is, and every connection set to
+  # PRAGMA query_only, so sql-execute (or a write inside sql-query) fails
+  # with "attempt to write a readonly database". A missing file is an
+  # error instead of a new empty database.
   @[Creme::SchemeFn("sql-open", min: 1, max: -1)]
   def sql_open(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
     path = sql_str_arg(args[0], "sql-open")
-    max_readers, max_writers = sql_pool_sizes(args[1..-1], "sql-open")
+    max_readers, max_writers, read_only = sql_open_options(args[1..-1], "sql-open")
     conn =
       if path == ":memory:"
+        raise SchemeRuntimeError.new("sql-open: 'read-only needs a file, not :memory:") if read_only
         db = DB.open(memory_uri)
+        Creme::SqlConnection.new(db, db)
+      elsif read_only
+        raise SchemeRuntimeError.new("sql-open: no such database: #{path}") unless File.file?(path)
+        db = DB.open(read_only_uri(path, max_readers))
+        db.setup_connection { |connection| connection.exec("PRAGMA query_only = ON"); nil }
         Creme::SqlConnection.new(db, db)
       else
         Creme::SqlConnection.new(DB.open(writer_uri(path, max_writers)), DB.open(reader_uri(path, max_readers)))
       end
-    SchemeBox.new("db-connection", conn, "#<db-connection:#{path}>")
+    SchemeBox.new("db-connection", conn, "#<db-connection:#{path}#{read_only ? " read-only" : ""}>")
+  rescue ex : SchemeRuntimeError
+    raise ex
   rescue ex : Exception
     raise SchemeRuntimeError.new("sql-open: #{ex.message}")
   end
 
-  # Parses sql-open's trailing 'reader/'writer keyword-value pairs.
-  private def sql_pool_sizes(rest : Array(SchemeValue), who : String) : {Int64, Int64}
+  # Parses sql-open's trailing 'reader/'writer/'read-only keyword-value pairs.
+  private def sql_open_options(rest : Array(SchemeValue), who : String) : {Int64, Int64, Bool}
     raise SchemeRuntimeError.new("#{who}: keyword arguments must come in 'keyword value pairs") if rest.size.odd?
-    reader, writer = DEFAULT_MAX_READERS, DEFAULT_MAX_WRITERS
+    reader, writer, read_only = DEFAULT_MAX_READERS, DEFAULT_MAX_WRITERS, false
     rest.each_slice(2) do |pair|
       key, value = pair[0], pair[1]
-      raise SchemeRuntimeError.new("#{who}: expected a keyword symbol ('reader or 'writer), got #{key.write_string}") unless key.is_a?(SchemeSym)
-      n = int_arg(value, who)
+      raise SchemeRuntimeError.new("#{who}: expected a keyword symbol ('reader, 'writer or 'read-only), got #{key.write_string}") unless key.is_a?(SchemeSym)
       case key.name
-      when "reader" then reader = n
-      when "writer" then writer = n
-      else               raise SchemeRuntimeError.new("#{who}: unknown keyword '#{key.name} (expected 'reader or 'writer)")
+      when "reader"    then reader = int_arg(value, who)
+      when "writer"    then writer = int_arg(value, who)
+      when "read-only" then read_only = Creme.truthy?(value)
+      else                  raise SchemeRuntimeError.new("#{who}: unknown keyword '#{key.name} (expected 'reader, 'writer or 'read-only)")
       end
     end
-    {reader, writer}
+    {reader, writer, read_only}
   end
 
   @[Creme::SchemeFn("sql-close", min: 1, max: 1)]
@@ -147,7 +164,9 @@ module Creme::Builtins::SqlLibrary
       # keys — the row shape contract never promised distinct key objects.
       keys = result_set.column_names.map { |name| SchemeStr.new(name).as(SchemeValue) }
       result_set.each do
-        pairs = keys.map { |key| Cons.new(key, db_any_to_scheme(result_set.read)).as(SchemeValue) }
+        # read(DB::Any), not read: in a program that also links another
+        # driver (pg), the untyped read is the union of every driver's types.
+        pairs = keys.map { |key| Cons.new(key, db_any_to_scheme(result_set.read(DB::Any))).as(SchemeValue) }
         rows << Creme.a_to_list(pairs)
       end
     end
@@ -161,7 +180,7 @@ module Creme::Builtins::SqlLibrary
     conn = sql_connection_arg(args[0], "sql-scalar")
     sql = sql_str_arg(args[1], "sql-scalar")
     params = args[2..-1].map { |arg| lisp_to_db_any(arg, "sql-scalar") }
-    db_any_to_scheme(conn.reader.scalar(sql, args: params))
+    db_any_to_scheme(conn.reader.scalar(sql, args: params).as(DB::Any)) # see sql-query: another driver widens the type
   rescue ex : Exception
     raise SchemeRuntimeError.new("sql-scalar: #{ex.message}")
   end
@@ -342,6 +361,11 @@ module Creme::Builtins::SqlLibrary
   # caller-tunable (sql-open's 'reader keyword argument) rather than fixed.
   private def reader_uri(path : String, max_readers : Int64) : String
     "sqlite3://#{path}?journal_mode=WAL&busy_timeout=#{BUSY_TIMEOUT_MS}&max_pool_size=#{max_readers}"
+  end
+
+  # No journal_mode: a reader must not change the file's mode.
+  private def read_only_uri(path : String, max_readers : Int64) : String
+    "sqlite3://#{path}?busy_timeout=#{BUSY_TIMEOUT_MS}&max_pool_size=#{max_readers}"
   end
 
   private def sql_str_arg(v : SchemeValue, who : String) : String

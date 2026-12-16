@@ -291,3 +291,45 @@ describe "sql module" do
     File.delete?(path) if path
   end
 end
+
+describe "sql-open 'read-only" do
+  it "reads an existing database, refuses writes and leaves its journal mode alone" do
+    path = File.tempname("creme-sql-ro", ".sqlite3")
+    begin
+      DB.open("sqlite3://#{path}") do |db|
+        db.exec("create table t (n integer)")
+        db.exec("insert into t values (7)")
+      end
+      w(%((define c (sql-open #{path.inspect} 'read-only #t)) (let ((r (sql-query c "select n from t"))) (sql-close c) r))).should eq(%(#((("n" . 7)))))
+      expect_raises(Creme::SchemeRuntimeError, /readonly/) do
+        run(%((define c (sql-open #{path.inspect} 'read-only #t)) (sql-execute c "insert into t values (8)")))
+      end
+      w(%((define c (sql-open #{path.inspect} 'read-only #t)) (sql-scalar c "pragma journal_mode"))).should eq(%("delete"))
+      w(%((define c (sql-open #{path.inspect} 'read-only #t)) (sql-scalar c "select count(*) from t"))).should eq("1")
+    ensure
+      File.delete?(path)
+    end
+  end
+
+  it "does not create a missing file" do
+    path = File.tempname("creme-sql-ro-missing", ".sqlite3")
+    expect_raises(Creme::SchemeRuntimeError, /no such database/) { run(%((sql-open #{path.inspect} 'read-only #t))) }
+    File.exists?(path).should be_false
+  end
+
+  it "needs a file" do
+    expect_raises(Creme::SchemeRuntimeError, /needs a file/) { run(%((sql-open ":memory:" 'read-only #t))) }
+  end
+end
+
+describe "sql-rows" do
+  it "gives the rows as plain data: symbol keys, NULL as #f" do
+    w(<<-SCHEME).should eq(%((((id . 1) (note . "a")) ((id . 2) (note . #f)))))
+      (define c (sql-open ":memory:"))
+      (sql-execute c "create table t (id integer, note text)")
+      (sql-execute c "insert into t values (1, 'a'), (2, null)")
+      (sql-rows c "select id, note from t where id >= ? order by id" 1)
+      SCHEME
+    w(%((define c (sql-open ":memory:")) (sql-execute c "create table t (id integer)") (sql-rows c "select * from t"))).should eq("()")
+  end
+end

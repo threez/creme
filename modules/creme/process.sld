@@ -2,7 +2,7 @@
 ;; plus process-run-safe, a small pure-Scheme helper built on top of it.
 (define-library (creme process)
   (import (scheme base) (scheme cxr) (creme builtin process))
-  (export command-line process-alive? process-kill! process-run
+  (export command-line process-alive? process-close-input! process-kill! process-read-line process-run
           process-run-safe process-spawn process-wait! process-write-line!
           sleep! sleep-ms!)
   (begin

@@ -91,6 +91,29 @@ describe "process module" do
       File.read("/tmp/creme-process-spec-write-line.log").should eq("done\n")
     end
 
+    it "process-read-line reads a child's stdout line by line, as a conversation, with a timeout and eof" do
+      result = run(<<-SCM)
+        (define pid (process-spawn "sh" (list "-c" "while read line; do echo got $line; done; echo bye")
+                                    'stdin 'keep-open 'stdout 'pipe))
+        (process-write-line! pid "one")
+        (define a (process-read-line pid 5))
+        (define quiet (process-read-line pid 0.2))
+        (process-write-line! pid "two")
+        (define b (process-read-line pid 5))
+        (process-close-input! pid)
+        (define c (process-read-line pid 5))
+        (define d (process-read-line pid 5))
+        (list a quiet b c (eof-object? d) (process-wait! pid))
+        SCM
+      result.write_string.should eq(%(("got one" #f "got two" "bye" #t 0)))
+    end
+
+    it "process-read-line raises for a child without 'stdout 'pipe" do
+      expect_raises(Creme::SchemeRuntimeError, /process-read-line: pid \d+ was not spawned with 'stdout 'pipe/) do
+        run(%((define pid (process-spawn "true" '())) (process-read-line pid 1)))
+      end
+    end
+
     it "process-write-line! raises for a pid never spawned via process-spawn" do
       expect_raises(Creme::SchemeRuntimeError, /process-write-line!:/) do
         run(%((process-write-line! 999999999 "hello")))

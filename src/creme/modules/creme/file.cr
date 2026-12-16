@@ -145,6 +145,35 @@ module Creme::Builtins::FileExtra
     NIL.as(SchemeValue)
   end
 
+  # (rename-file from to) -> unspecified. Moves `from` to `to`, replacing
+  # `to` if it exists: atomically, on the same file system, so writing a
+  # temporary file and renaming it over the real one never leaves a reader
+  # a half-written file.
+  @[Creme::SchemeFn("rename-file", min: 2, max: 2)]
+  def rename_file(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    from = file_str_arg(args[0], "rename-file")
+    to = file_str_arg(args[1], "rename-file")
+    begin
+      File.rename(from, to)
+    rescue ex : Exception
+      raise SchemeFileError.new("rename-file: #{ex.message}")
+    end
+    NIL.as(SchemeValue)
+  end
+
+  # (create-directory path) -> unspecified. Creates the directory and any
+  # missing parents, like `mkdir -p`; an existing directory is fine.
+  @[Creme::SchemeFn("create-directory", min: 1, max: 1)]
+  def create_directory(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    path = file_str_arg(args[0], "create-directory")
+    begin
+      Dir.mkdir_p(path)
+    rescue ex : Exception
+      raise SchemeFileError.new("create-directory: #{ex.message}")
+    end
+    NIL.as(SchemeValue)
+  end
+
   @[Creme::SchemeFn("file-append", min: 2, max: 2)]
   def file_append(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
     path = file_str_arg(args[0], "file-append")
@@ -161,6 +190,38 @@ module Creme::Builtins::FileExtra
   # (absolute) — e.g. so a script can turn an absolute path it was handed
   # (a SourcePos.file, a profiler entry, ...) back into one relative to
   # where it was invoked from for display purposes.
+  # (directory-files dir) -> the names in dir, sorted, without "." and "..";
+  # not the full paths: (path-join dir name) gives one.
+  @[Creme::SchemeFn("directory-files", min: 1, max: 1)]
+  def directory_files(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    dir = file_str_arg(args[0], "directory-files")
+    begin
+      Creme.a_to_list(Dir.children(dir).sort!.map { |name| SchemeStr.new(name).as(SchemeValue) })
+    rescue ex : File::Error
+      raise SchemeFileError.new("directory-files: #{ex.message}")
+    end
+  end
+
+  # (delete-directory path) -> unspecified. Removes an empty directory, as rmdir(2): a missing or non-empty one is
+  # an error.
+  @[Creme::SchemeFn("delete-directory", min: 1, max: 1)]
+  def delete_directory(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    path = file_str_arg(args[0], "delete-directory")
+    begin
+      Dir.delete(path)
+    rescue ex : File::Error
+      raise SchemeFileError.new("delete-directory: #{ex.message}")
+    end
+    NIL.as(SchemeValue)
+  end
+
+  # (file-regular? path) -> #t when path is a regular file (a link is followed), #f for a directory, anything
+  # else, or nothing there.
+  @[Creme::SchemeFn("file-regular?", min: 1, max: 1)]
+  def file_regular_p(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    SchemeBool.of(File.file?(file_str_arg(args[0], "file-regular?")))
+  end
+
   @[Creme::SchemeFn("current-directory", min: 0, max: 0)]
   def current_directory(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
     SchemeStr.new(Dir.current).as(SchemeValue)

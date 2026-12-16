@@ -1,0 +1,60 @@
+require "../../../spec_helper"
+
+private def w(src : String) : String
+  interp = Creme::Interpreter.new(library_search_path: ["./modules"])
+  Creme.run_source(interp, "(import (scheme base) (creme data)) #{src}").write_string
+end
+
+describe "(creme data)" do
+  it "reads JSON as plain data: symbol-keyed alists, lists, #f for null" do
+    w(%((json->data "{\\"id\\":7,\\"tags\\":[\\"a\\",null],\\"ok\\":true,\\"none\\":null,\\"empty\\":{}}")))
+      .should eq(%(((id . 7) (tags "a" #f) (ok . #t) (none . #f) (empty))))
+  end
+
+  it "reads JSON exactly with 'exact: null and {} come back as written" do
+    w(<<-SCM).should eq(%(("{\\"a\\":null,\\"b\\":{},\\"c\\":[],\\"d\\":[{}],\\"e\\":false}" #t #t)))
+      (let ((x (json->data "{\\"a\\":null,\\"b\\":{},\\"c\\":[],\\"d\\":[{}],\\"e\\":false}" 'exact)))
+        (list (data->json x) (eq? (ref x 'a) json-null) (eq? (ref x 'b) json-empty-object)))
+      SCM
+    expect_raises(Creme::SchemeRuntimeError, /expected 'exact/) { w(%((json->data "{}" 'pretty))) }
+  end
+
+  it "writes json-null as null, #f as false, json-empty-object as {}, '() as []" do
+    w(%((data->json (list (cons 'kind json-null) (cons 'ok #f))))).should eq(%("{\\"kind\\":null,\\"ok\\":false}"))
+    w(%((data->json (list (cons 'a json-empty-object) (cons 'b '()))))).should eq(%("{\\"a\\":{},\\"b\\":[]}"))
+  end
+
+  it "writes plain data back as JSON" do
+    w(%((data->json '((id . 7) (tags "a" "b") (none . #f))))).should eq(%("{\\"id\\":7,\\"tags\\":[\\"a\\",\\"b\\"],\\"none\\":false}"))
+    w(%((data->json (list (list "Fix" 3) (cons "a" "b") (cons 'k "v") '())))).should eq(%("[[\\"Fix\\",3],[\\"a\\",\\"b\\"],{\\"k\\":\\"v\\"},[]]"))
+    w(%((data->json '((a . 1)) 'pretty))).should eq(%("{\\n  \\"a\\": 1\\n}"))
+  end
+
+  it "round-trips what it reads" do
+    w(%((data->json (json->data "{\\"a\\":[1,{\\"b\\":2.5}],\\"c\\":\\"x\\"}")))).should eq(%("{\\"a\\":[1,{\\"b\\":2.5}],\\"c\\":\\"x\\"}"))
+  end
+
+  it "rejects invalid JSON and a bad option" do
+    expect_raises(Creme::SchemeError, /json->data: invalid json/) { w(%((json->data "{"))) }
+    expect_raises(Creme::SchemeError, /'pretty/) { w(%((data->json 1 'loud))) }
+  end
+
+  it "looks things up with ref, by key, string key, index and - for _" do
+    data = %((json->data "{\\"items\\":[{\\"id\\":1,\\"last_seen\\":5},{\\"id\\":2}]}"))
+    w("(ref #{data} 'items 1 'id)").should eq("2")
+    w("(ref #{data} \"items\" 0 'last-seen)").should eq("5")
+    w("(ref #{data} 'items 5 'id)").should eq("#f")
+    w("(ref #{data} 'nothing 'deeper)").should eq("#f")
+    w("(ref #f 'a)").should eq("#f")
+  end
+
+  it "picks, filters, sets and drops keys" do
+    w(%((pick '((a . 1) (b . 2) (c . 3)) 'c 'a 'z))).should eq("((c . 3) (a . 1) (z . #f))")
+    w(%((where 'k "x" '(((k . "x") (n . 1)) ((k . "y") (n . 2)) ((k . "x") (n . 3)))))).should eq(%((((k . "x") (n . 1)) ((k . "x") (n . 3)))))
+    w(%((put '((a . 1) (b . 2)) 'a 9))).should eq("((a . 9) (b . 2))")
+    w(%((put '((a . 1)) 'b 2))).should eq("((a . 1) (b . 2))")
+    w(%((put '((last_seen . 1)) 'last-seen 2))).should eq("((last_seen . 2))")
+    w(%((put #f 'a 1))).should eq("((a . 1))")
+    w(%((omit '((a . 1) (b . 2) (last_seen . 3)) 'a 'last-seen))).should eq("((b . 2))")
+  end
+end

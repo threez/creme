@@ -1,4 +1,5 @@
 require "../../../spec_helper"
+require "file_utils"
 
 private def w(src : String) : String
   interp = Creme::Interpreter.new(library_search_path: ["./modules"])
@@ -102,6 +103,42 @@ describe "file module" do
       w(%((with-input-from-file "#{path}" (lambda () (read-line))))).should eq(%("redirected"))
     ensure
       File.delete(path) if File.exists?(path)
+    end
+  end
+end
+
+describe "directory-files" do
+  it "lists a directory's names, sorted, without . and .." do
+    dir = File.tempname("creme-dir-files")
+    Dir.mkdir_p("#{dir}/sub")
+    File.write("#{dir}/b.conf", "")
+    File.write("#{dir}/a.conf", "")
+    begin
+      Creme.run_source(Creme::Interpreter.new(library_search_path: ["./modules"]), %((import (creme file)) (directory-files #{dir.inspect}))).write_string.should eq(%(("a.conf" "b.conf" "sub")))
+      expect_raises(Creme::SchemeError, /directory-files/) do
+        Creme.run_source(Creme::Interpreter.new(library_search_path: ["./modules"]), %((import (creme file)) (directory-files "#{dir}/missing")))
+      end
+    ensure
+      FileUtils.rm_rf(dir)
+    end
+  end
+end
+
+describe "delete-directory and file-regular?" do
+  it "removes an empty directory only, and tells a regular file from a directory" do
+    dir = File.tempname("creme-dir-delete")
+    Dir.mkdir_p("#{dir}/empty")
+    Dir.mkdir_p("#{dir}/full")
+    File.write("#{dir}/full/a.txt", "a")
+    run = ->(src : String) { Creme.run_source(Creme::Interpreter.new(library_search_path: ["./modules"]), "(import (scheme base) (creme file)) #{src}").write_string }
+    begin
+      run.call(%((list (file-regular? "#{dir}/full/a.txt") (file-regular? "#{dir}/full") (file-regular? "#{dir}/none")))).should eq("(#t #f #f)")
+      run.call(%((delete-directory "#{dir}/empty") (file-exists? "#{dir}/empty"))).should eq("#f")
+      expect_raises(Creme::SchemeError, /delete-directory/) { run.call(%((delete-directory "#{dir}/full"))) }
+      expect_raises(Creme::SchemeError, /delete-directory/) { run.call(%((delete-directory "#{dir}/missing"))) }
+      File.exists?("#{dir}/full/a.txt").should be_true
+    ensure
+      FileUtils.rm_rf(dir)
     end
   end
 end

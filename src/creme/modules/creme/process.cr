@@ -78,18 +78,24 @@ module Creme::Builtins::ProcessExtra
   # state).
   @@handles = {} of Int64 => ::Process
   @@handles_mutex = Mutex.new
+  # The lines of a child spawned with 'stdout 'pipe, read by a fiber of
+  # their own as the child prints them (process-read-line takes them).
+  @@lines = {} of Int64 => Channel(String)
 
   private record SpawnOptions,
-    env : Hash(String, String)?,
+    env : Hash(String, String?)?,
     chdir : String?,
     stdout_io : ::Process::Stdio,
     stderr_io : ::Process::Stdio,
-    stdin_redirect : ::Process::Stdio
+    stdin_redirect : ::Process::Stdio,
+    stdout_piped : Bool = false
 
   # (process-spawn cmd args . kvs) -> pid (SchemeInt), returns immediately
   # without waiting for the child. `kvs` is the same flat 'keyword value
   # ... convention (sql-open)'s 'reader/'writer args use:
-  #   'env ALIST       -- extra/override env vars, alist of (string . string)
+  #   'env ALIST       -- extra/override env vars, alist of (string . string);
+  #                       (string . #f) removes that variable from the child's
+  #                       environment
   #                       pairs, MERGED on top of this process's own full
   #                       environment (Process.new's clear_env: false
   #                       default) -- not a replacement environment.
@@ -101,6 +107,8 @@ module Creme::Builtins::ProcessExtra
   #                       treat a fully-closed stdout fd as an error
   #                       (write(2) -> EBADF) rather than silently
   #                       succeeding against /dev/null.
+  #   'stdout 'pipe    -- a pipe: process-read-line gives what the child
+  #                       prints, line by line, as it prints it.
   #   'stderr STRING   -- same as 'stdout, for the child's stderr.
   #   'stdin SYMBOL    -- one of:
   #     'closed (default) -- child's stdin is an open, empty /dev/null.
@@ -128,14 +136,61 @@ module Creme::Builtins::ProcessExtra
       end
 
     @@handles_mutex.synchronize { @@handles[process.pid] = process }
+    if opts.stdout_piped
+      lines = Channel(String).new(1024)
+      output = process.output
+      spawn do
+        while line = output.gets
+          lines.send(line)
+        end
+      rescue IO::Error
+      ensure
+        lines.close
+      end
+      @@handles_mutex.synchronize { @@lines[process.pid] = lines }
+    end
     SchemeInt.new(process.pid)
+  end
+
+  # (process-read-line pid [timeout-seconds]) -> the next line the child
+  # printed (without its newline), the eof object once it closed its
+  # stdout, or #f when no line came within timeout-seconds. Only for a
+  # child spawned with 'stdout 'pipe. Without a timeout it waits.
+  @[Creme::SchemeFn("process-read-line", min: 1, max: 2)]
+  def process_read_line(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    pid = int_arg(args[0], "process-read-line")
+    lines = @@handles_mutex.synchronize { @@lines[pid]? }
+    raise SchemeRuntimeError.new("process-read-line: pid #{pid} was not spawned with 'stdout 'pipe") unless lines
+    if args.size > 1
+      seconds = Creme.as_f64(args[1], "process-read-line")
+      select
+      when line = lines.receive?
+        line ? SchemeStr.new(line).as(SchemeValue) : EOF.as(SchemeValue)
+      when timeout(seconds.seconds)
+        SchemeBool.of(false)
+      end
+    else
+      line = lines.receive?
+      line ? SchemeStr.new(line).as(SchemeValue) : EOF.as(SchemeValue)
+    end
+  end
+
+  # (process-close-input! pid) -> unspecified. Closes the write end of a
+  # 'stdin 'keep-open child's stdin: the child reads end of input.
+  @[Creme::SchemeFn("process-close-input!", min: 1, max: 1)]
+  def process_close_input(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    pid = int_arg(args[0], "process-close-input!")
+    process = @@handles_mutex.synchronize { @@handles[pid]? }
+    raise SchemeRuntimeError.new("process-close-input!: pid #{pid} was not spawned via process-spawn, or was already waited on") unless process
+    process.input.close rescue nil
+    NIL.as(SchemeValue)
   end
 
   private def spawn_kv_args(rest : Array(SchemeValue), who : String) : SpawnOptions
     raise SchemeRuntimeError.new("#{who}: keyword arguments must come in 'keyword value pairs") if rest.size.odd?
     env = nil
     chdir = nil
-    stdout_path = nil
+    stdout = nil
     stderr_path = nil
     stdin_mode = "closed"
     rest.each_slice(2) do |pair|
@@ -144,7 +199,7 @@ module Creme::Builtins::ProcessExtra
       case key.name
       when "env"    then env = spawn_env_alist(value, who)
       when "chdir"  then chdir = string_arg(value, who)
-      when "stdout" then stdout_path = string_arg(value, who)
+      when "stdout" then stdout = value
       when "stderr" then stderr_path = string_arg(value, who)
       when "stdin"  then stdin_mode = spawn_stdin_symbol(value, who)
       else
@@ -152,14 +207,17 @@ module Creme::Builtins::ProcessExtra
       end
     end
 
-    stdin_redirect =
-      case stdin_mode
-      when "inherit"   then ::Process::Redirect::Inherit.as(::Process::Stdio)
-      when "keep-open" then ::Process::Redirect::Pipe.as(::Process::Stdio)
-      else                  spawn_devnull(who, "r")
-      end
+    stdout_piped = stdout.is_a?(SchemeSym) && stdout.name == "pipe"
+    stdout_io = stdout_piped ? ::Process::Redirect::Pipe.as(::Process::Stdio) : spawn_output_redirect(stdout && string_arg(stdout, who), who)
+    SpawnOptions.new(env, chdir, stdout_io, spawn_output_redirect(stderr_path, who), spawn_stdin_redirect(stdin_mode, who), stdout_piped)
+  end
 
-    SpawnOptions.new(env, chdir, spawn_output_redirect(stdout_path, who), spawn_output_redirect(stderr_path, who), stdin_redirect)
+  private def spawn_stdin_redirect(stdin_mode : String, who : String) : ::Process::Stdio
+    case stdin_mode
+    when "inherit"   then ::Process::Redirect::Inherit
+    when "keep-open" then ::Process::Redirect::Pipe
+    else                  spawn_devnull(who, "r")
+    end
   end
 
   private def spawn_output_redirect(path : String?, who : String) : ::Process::Stdio
@@ -177,12 +235,14 @@ module Creme::Builtins::ProcessExtra
     raise SchemeRuntimeError.new("#{who}: could not open #{::File::NULL}: #{ex.message}")
   end
 
-  private def spawn_env_alist(v : SchemeValue, who : String) : Hash(String, String)
+  # A value of #f removes the variable (Process takes nil for that).
+  private def spawn_env_alist(v : SchemeValue, who : String) : Hash(String, String?)
     raise SchemeRuntimeError.new("#{who}: expected 'env alist, got #{v.write_string}") unless Creme.proper_list?(v)
-    env = {} of String => String
+    env = {} of String => String?
     Creme.list_to_a(v).each do |entry|
       raise SchemeRuntimeError.new("#{who}: expected (name . value) pair in 'env, got #{entry.write_string}") unless entry.is_a?(Cons)
-      env[string_arg(entry.car, who)] = string_arg(entry.cdr, who)
+      value = entry.cdr
+      env[string_arg(entry.car, who)] = Creme.truthy?(value) ? string_arg(value, who) : nil
     end
     env
   end
@@ -294,7 +354,7 @@ module Creme::Builtins::ProcessExtra
   @[Creme::SchemeFn("process-wait!", min: 1, max: 1)]
   def process_wait(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
     pid = int_arg(args[0], "process-wait!")
-    process = @@handles_mutex.synchronize { @@handles.delete(pid) }
+    process = @@handles_mutex.synchronize { @@lines.delete(pid); @@handles.delete(pid) }
     raise SchemeRuntimeError.new("process-wait!: pid #{pid} was not spawned via process-spawn, or was already waited on") unless process
     status =
       begin

@@ -33,3 +33,27 @@ describe "time module" do
     result.as(Creme::SchemeFloat).value.should be > 1_700_000_000.0
   end
 end
+
+describe "string->time with one argument" do
+  it "reads ISO 8601 timestamps the way Python's fromisoformat does" do
+    interp = ->(src : String) { Creme.run_source(Creme::Interpreter.new(library_search_path: ["./modules"]), "(import (creme time)) #{src}").write_string }
+    interp.call(%((string->time "2023-11-14T22:13:20Z"))).should eq("1700000000.0")
+    interp.call(%((string->time "2023-11-14T23:13:20+01:00"))).should eq("1700000000.0")
+    interp.call(%((string->time "2023-11-14T23:13+01:00"))).should eq("1699999980.0")
+    interp.call(%((string->time "2023-11-14 22:13:20.5"))).should eq("1700000000.5")
+    interp.call(%((string->time "2023-11-14T17:13:20-0500"))).should eq("1700000000.0")
+    interp.call(%((string->time "2023-11-14"))).should eq("1699920000.0")
+    expect_raises(Creme::SchemeError, /not an ISO 8601 time/) { interp.call(%((string->time "yesterday"))) }
+  end
+end
+
+describe "time->string with a time zone" do
+  it "formats in that zone, daylight saving included" do
+    interp = ->(src : String) { Creme.run_source(Creme::Interpreter.new(library_search_path: ["./modules"]), "(import (creme time)) #{src}").write_string }
+    interp.call(%((time->string 1700000000 "%F %R %:z" "Europe/Berlin"))).should eq(%("2023-11-14 23:13 +01:00"))
+    interp.call(%((time->string 1690000000 "%F %R %:z" "Europe/Berlin"))).should eq(%("2023-07-22 06:26 +02:00"))
+    interp.call(%((time->string 1700000000 "%u"))).should eq(%("2"))
+    expect_raises(Creme::SchemeError, /unknown time zone/) { interp.call(%((time->string 1700000000 "%u" "Mars/Base"))) }
+    interp.call(%((time->string 1700000000 "%:z" "local"))).should eq(%("#{Time.unix(1700000000).in(Time::Location.local).to_s("%:z")}"))
+  end
+end
