@@ -86,7 +86,10 @@
 
   (it "read-string reads up to k characters, or as many as available before eof"
     (let ((p (open-input-string "hello")))
-      (should-equal? (read-string 3 p) "hel")))
+      (should-equal? (read-string 3 p) "hel")
+      (should-equal? (read-string 10 p) "lo")
+      (should-equal? (eof-object? (read-string 10 p)) #t)
+      (should-equal? (read-string 2 (open-input-string "äöü")) "äö")))
 
   (it "read-u8/peek-u8/u8-ready? operate on binary ports"
     (let ((ip (open-input-bytevector (bytevector 65 66 67))))

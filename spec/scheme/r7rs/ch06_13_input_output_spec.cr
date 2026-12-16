@@ -101,6 +101,8 @@ describe "R7RS §6.13.2 Input" do
       (define p (open-input-string "hello"))
       (read-string 3 p)
       SCM
+    w(%((let ((p (open-input-string "hi"))) (list (read-string 10 p) (read-string 10 p))))).should eq(%(("hi" #<eof>)))
+    w(%((read-string 2 (open-input-string "äöü")))).should eq(%("äö"))
   end
 
   it "read-u8/peek-u8/u8-ready? operate on binary ports" do

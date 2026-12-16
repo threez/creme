@@ -118,3 +118,19 @@ describe Creme::ContinuationInvoked do
     ex.value.write_string.should eq("42")
   end
 end
+
+describe Creme::SchemeRaise do
+  it "says what a raised error object says, so an error raised again keeps its text" do
+    interp = Creme::Interpreter.new
+    ex = expect_raises(Creme::SchemeRaise) do
+      Creme.run_source(interp, %((guard (e (#t (raise e))) (error "boom" 1 "x"))))
+    end
+    ex.message.should eq(%(boom 1 "x"))
+  end
+
+  it "writes out any other raised object" do
+    interp = Creme::Interpreter.new
+    ex = expect_raises(Creme::SchemeRaise) { Creme.run_source(interp, %((raise (list 1 "two" 'three)))) }
+    ex.message.should eq(%((1 "two" three)))
+  end
+end

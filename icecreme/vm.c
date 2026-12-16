@@ -844,6 +844,23 @@ static _Noreturn void invoke_continuation(VM *vm, Continuation *k, Value arg) {
   longjmp(k->buf, 1);
 }
 
+/* The cell for `slot` in `frame`'s activation: the one an earlier closure
+ * of this activation already opened on it, so that every closure over one
+ * variable shares one cell (a second cell would keep its own copy once the
+ * frame exits and both are closed, and a set! through one closure would no
+ * longer be seen by the other); else a new one. Mirrors vm.cr's
+ * open_upvalue. close_upvalues empties `opened`, so every cell in it is
+ * still open. */
+static Upvalue *open_upvalue(Frame *frame, Value *slot) {
+  for (int i = 0; i < frame->n_opened; i++)
+    if (frame->opened[i]->slot == slot) return frame->opened[i];
+  Upvalue *uv = GC_MALLOC(sizeof(Upvalue));
+  uv->slot = slot;
+  uv->closed = v_nil();
+  frame_add_opened(frame, uv);
+  return uv;
+}
+
 static Closure *make_closure(VM *vm, Frame *frame, int proto_idx) {
   Chunk *proto = frame->chunk->protos[proto_idx];
   Closure *cl = GC_MALLOC(sizeof(Closure));
@@ -853,11 +870,7 @@ static Closure *make_closure(VM *vm, Frame *frame, int proto_idx) {
   for (int i = 0; i < proto->n_upvalues; i++) {
     UpvalDesc d = proto->upvalues[i];
     if (d.from_parent_local) {
-      Upvalue *uv = GC_MALLOC(sizeof(Upvalue));
-      uv->slot = &vm->stack[frame->base + d.index];
-      uv->closed = v_nil();
-      frame_add_opened(frame, uv);
-      cl->upvalues[i] = uv;
+      cl->upvalues[i] = open_upvalue(frame, &vm->stack[frame->base + d.index]);
     } else {
       cl->upvalues[i] = frame->closure->upvalues[d.index];
     }

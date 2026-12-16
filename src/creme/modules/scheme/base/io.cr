@@ -118,9 +118,16 @@ module Creme::R7RS::Io
     n = int_arg(args[0], "read-string")
     raise SchemeRuntimeError.new("read-string: count must be non-negative") if n < 0
     p = interp.input_port_arg(args[1]?, "read-string")
-    buf = Bytes.new(n)
-    read = p.io.read_fully?(buf)
-    read ? SchemeStr.new(String.new(buf)).as(SchemeValue) : EOF.as(SchemeValue)
+    # Up to n characters (not bytes): fewer when the input ends first, the
+    # end-of-file object only when none are left (R7RS 6.13.2).
+    text = String.build do |io|
+      n.times do
+        c = p.io.read_char
+        break unless c
+        io << c
+      end
+    end
+    (n > 0 && text.empty?) ? EOF.as(SchemeValue) : SchemeStr.new(text).as(SchemeValue)
   end
 
   @[Creme::SchemeFn("write-char", min: 1, max: 2)]

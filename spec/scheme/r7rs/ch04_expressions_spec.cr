@@ -186,6 +186,13 @@ describe "R7RS §4.2.2 Binding constructs (let/let*/letrec/letrec*/let-values/le
     w("(let* ((x 2) (y 3)) (let* ((x 7) (z (+ x y))) (* z x)))").should eq("70")
   end
 
+  it "let* may bind a name again, each binding seeing the one before" do
+    w("(let* ((x (list 1 2 3)) (x (cdr x))) x)").should eq("(2 3)")
+    w("(let* ((x 1) (y (+ x 1)) (x (* y 10)) (z (+ x y))) (list x y z))").should eq("(20 2 22)")
+    w("(define (f l) (let* ((p l) (p (cdr p)) (p (cdr p))) (define q (car p)) (list p q))) (f '(1 2 3))").should eq("((3) 3)")
+    w("(let* ((x 1) (f (lambda () x)) (x 2)) (list (f) x))").should eq("(1 2)")
+  end
+
   it "letrec allows mutually recursive procedure definitions" do
     w(<<-SCM).should eq("#t")
       (letrec ((even? (lambda (n) (if (zero? n) #t (odd? (- n 1)))))

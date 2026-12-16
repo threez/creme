@@ -712,11 +712,10 @@ module Creme
     # the value IS false, skip over the unconditional short-circuit jump and
     # fall through to evaluate the next expr instead.
     #
-    # The last expr is only compiled in genuine tail position (a TailCall,
-    # if it's itself a call) when there's exactly one expr — with 2+ exprs,
-    # earlier short-circuit jumps must land on a common merge point that
-    # still emits Return, so the last expr is compiled non-tail there and
-    # Return is emitted once, uniformly, after the merge point.
+    # In tail position the last expr is compiled as a tail call, as R7RS
+    # requires (a loop written `(or (found? x) (loop (cdr x)))` must not
+    # grow the stack): it returns on its own, and the merge point after it,
+    # reached only by the earlier short-circuit jumps, returns `dst`.
     private def compile_and_or(fc : FunctionCompiler, exprs : Array(Node), dst : Int32, tail : Bool, is_and : Bool) : Nil
       if exprs.empty?
         emit_load_literal(fc, dst, is_and ? TRUE : FALSE)
@@ -738,7 +737,7 @@ module Creme
           fc.chunk.patch_jump_to_here(skip_short_circuit)
         end
       end
-      compile_expr(fc, exprs.last, dst, false)
+      compile_expr(fc, exprs.last, dst, tail)
       jumps_to_end.each { |j| fc.chunk.patch_jump_to_here(j) }
       fc.emit(Op::Return, dst) if tail
     end
@@ -785,21 +784,57 @@ module Creme
         regs = names.map { |name| fc.declare_local(name) }
         inits.each_with_index { |init, i| compile_expr(fc, init, regs[i], false) }
       elsif sequential
+        # Each init is compiled before its name is declared: it sees the
+        # bindings before it, never its own, so (let* ((x l) (x (cdr x))) x)
+        # takes the cdr of the first x, and a lambda in an init closes over
+        # the outer name, as R7RS says. The scratch register is usually the
+        # one declare_local hands out next, so no Move is emitted.
         names.each_with_index do |name, i|
+          mark = fc.next_reg
+          init_reg = fc.alloc_reg
+          compile_expr(fc, inits[i], init_reg, false)
+          fc.reclaim_to(mark)
           reg = fc.declare_local(name)
-          compile_expr(fc, inits[i], reg, false)
+          fc.emit(Op::Move, reg, init_reg) unless reg == init_reg
         end
       else
         mark = fc.next_reg
         init_regs = inits.map { |init| r = fc.alloc_reg; compile_expr(fc, init, r, false); r }
         fc.reclaim_to(mark)
-        names.each_with_index do |name, i|
-          reg = fc.declare_local(name)
-          fc.emit(Op::Move, reg, init_regs[i]) unless reg == init_regs[i]
-        end
+        regs = names.map { |name| fc.declare_local(name) }
+        emit_parallel_moves(fc, regs, init_regs)
       end
       compile_seq_tail(fc, body, dst, tail)
       fc.pop_scope
+    end
+
+    # Moves each srcs[i] into dsts[i] as if all at once. reclaim_to may stop
+    # above its mark (a register a closure captured stays reserved), so a
+    # name can be declared into the register that still holds a LATER init:
+    # (let ((a <loop whose closure captured a register>) (b 'x)) ...) put a
+    # in b's init register before b was moved out of it. A move runs only
+    # once no pending move still reads its destination; a cycle goes
+    # through one scratch register.
+    private def emit_parallel_moves(fc : FunctionCompiler, dsts : Array(Int32), srcs : Array(Int32)) : Nil
+      pending = dsts.zip(srcs).reject { |(dst, src)| dst == src }
+      mark = fc.next_reg
+      until pending.empty?
+        if ready = pending.find { |(dst, _)| pending.none? { |(_, src)| src == dst } }
+          fc.emit(Op::Move, ready[0], ready[1])
+          pending.delete(ready)
+        else
+          # Above every register in play, so it holds nothing still needed.
+          tmp = fc.alloc_reg
+          highest = (dsts + srcs).max
+          while tmp <= highest
+            tmp = fc.alloc_reg
+          end
+          from = pending.first[1]
+          fc.emit(Op::Move, tmp, from)
+          pending = pending.map { |(dst, src)| {dst, src == from ? tmp : src} }
+        end
+      end
+      fc.reclaim_to(mark)
     end
 
     # The recognized shape of a "simple counted loop" (see try_compile_
@@ -1079,11 +1114,8 @@ module Creme
       mark = fc.next_reg
       init_regs = inits.map { |init| r = fc.alloc_reg; compile_expr(fc, init, r, false); r }
       fc.reclaim_to(mark)
-      param_regs = params.map_with_index do |param, i|
-        reg = fc.declare_local(param)
-        fc.emit(Op::Move, reg, init_regs[i]) unless reg == init_regs[i]
-        reg
-      end
+      param_regs = params.map { |param| fc.declare_local(param) }
+      emit_parallel_moves(fc, param_regs, init_regs)
 
       emit_counted_loop(fc, params, param_regs, shape, Op::ForLoop, shape.step)
       compile_expr(fc, shape.base_branch, dst, tail)
@@ -1359,10 +1391,12 @@ module Creme
         mark = fc.next_reg
         test_reg = fc.alloc_reg
         compile_expr(fc, test, test_reg, false)
-        fc.reclaim_to(mark)
         jmp_false = fc.emit(Op::TestFalse, test_reg, 0)
         fc.chunk.tag_sample(jmp_false, "cond")
+        # test_reg stays reserved through the result: a `=>` clause passes it to its receiver, which
+        # compile_cond_result allocates registers for (freed before, the receiver landed in test_reg).
         compile_cond_result(fc, clause, test_reg, dst, tail)
+        fc.reclaim_to(mark)
         end_jumps << fc.emit(Op::Jmp, 0, 0) unless tail
         fc.chunk.patch_jump_to_here(jmp_false)
       end
@@ -1430,11 +1464,8 @@ module Creme
       mark = fc.next_reg
       init_regs = inits.map { |init| r = fc.alloc_reg; compile_expr(fc, init, r, false); r }
       fc.reclaim_to(mark)
-      param_regs = params.map_with_index do |param, i|
-        reg = fc.declare_local(param)
-        fc.emit(Op::Move, reg, init_regs[i]) unless reg == init_regs[i]
-        reg
-      end
+      param_regs = params.map { |param| fc.declare_local(param) }
+      emit_parallel_moves(fc, param_regs, init_regs)
 
       if if_shape
         emit_general_loop(fc, params, param_regs, if_shape, dst, tail)
@@ -1965,32 +1996,41 @@ module Creme
     # the const pool since only VM#build_qq's Crystal code ever reads it).
     # Every hole (QQHole and QQSpliceItem, which are the only two node kinds
     # requiring runtime evaluation) is compiled into its OWN register, in
-    # the exact depth-first order compile_qq_holes and VM#build_qq both
+    # the exact depth-first order collect_qq_holes and VM#build_qq both
     # walk the template — matching that order between compile time and run
     # time is what lets build_qq pull each hole's pre-evaluated value back
     # out correctly.
+    # The Quasiquote op reads the holes' values from consecutive registers
+    # starting at hole_base, so all of them are reserved before any hole is
+    # compiled: a hole may leave a register of its own allocated (a named
+    # let's loop procedure), and a later hole that took "the next register"
+    # would then land past where the op reads it, which would see a stale
+    # value instead.
     private def compile_quasiquote(fc : FunctionCompiler, node : QuasiquoteNode, dst : Int32) : Nil
       mark = fc.next_reg
-      hole_base = fc.next_reg
-      compile_qq_holes(fc, node.template)
+      holes = [] of Node
+      collect_qq_holes(node.template, holes)
+      hole_base = fc.alloc_regs(holes.size)
+      holes.each_with_index { |hole, i| compile_expr(fc, hole, hole_base + i, false) }
       template_idx = fc.chunk.add_qq_template(node.template)
       fc.emit(Op::Quasiquote, dst, template_idx, hole_base)
       fc.reclaim_to(mark)
     end
 
-    private def compile_qq_holes(fc : FunctionCompiler, t : QQTemplate) : Nil
+    # The holes' expressions in the order build_qq consumes their registers.
+    private def collect_qq_holes(t : QQTemplate, holes : Array(Node)) : Nil
       case t
       when QQConst
         # nothing to compile — a literal fragment, kept verbatim
       when QQHole
-        compile_expr(fc, t.node, fc.alloc_reg, false)
+        holes << t.node
       when QQSpliceItem
-        compile_expr(fc, t.node, fc.alloc_reg, false)
+        holes << t.node
       when QQList
-        t.items.each { |item| compile_qq_holes(fc, item) }
-        compile_qq_holes(fc, t.tail)
+        t.items.each { |item| collect_qq_holes(item, holes) }
+        collect_qq_holes(t.tail, holes)
       when QQVector
-        t.items.each { |item| compile_qq_holes(fc, item) }
+        t.items.each { |item| collect_qq_holes(item, holes) }
       end
     end
 

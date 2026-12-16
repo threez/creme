@@ -60,6 +60,30 @@ module Creme
     def initialize(@payload : SchemeValue)
       super(nil)
     end
+
+    # What an uncaught raise reports: an error object's message and irritants
+    # as `error` writes them, so a caught error that is raised again keeps
+    # its text; any other object written out. Computed only when asked, so a
+    # raise used for control flow costs nothing extra.
+    def message : String?
+      @described ||= SchemeRaise.describe(@payload)
+    end
+
+    @described : String?
+
+    def self.describe(obj : SchemeValue?) : String
+      return "" if obj.nil?
+      if obj.is_a?(SchemeRecord) && obj.fields.size == 2 &&
+         (obj.type.same?(CONDITION_TYPE) || obj.type.same?(FILE_ERROR_TYPE) || obj.type.same?(READ_ERROR_TYPE))
+        msg = obj.fields[0]
+        String.build do |io|
+          io << (msg.is_a?(SchemeStr) ? msg.value : msg.write_string)
+          Creme.list_to_a(obj.fields[1]).each { |irritant| io << ' ' << irritant.write_string }
+        end
+      else
+        obj.write_string
+      end
+    end
   end
 
   # (creme file)'s I/O operations raise this instead of a bare

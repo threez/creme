@@ -60,6 +60,41 @@ describe "BytecodeCompiler + VM" do
         .should eq("499999500000")
     end
 
+    it "keeps every let binding when an earlier init is a loop whose closure captured a register" do
+      w(<<-SCM).should eq("((done second) (done second) (a b c) (2 1))")
+        (define (id x) x)
+        (define (f) (let ((a (let loop ((i 0)) (if (= i 2) 'done (id (loop (+ i 1)))))) (b 'second)) (list a b)))
+        (define (g) (let loop ((a (let l2 ((i 0)) (if (= i 2) 'done (id (l2 (+ i 1)))))) (b 'second) (n 0))
+                      (if (= n 1) (list a b) (loop a b (+ n 1)))))
+        (define (h) (let ((a (let l ((i 0)) (if (= i 1) 'a (id (l (+ i 1))))))
+                          (b (let l ((i 0)) (if (= i 1) 'b (id (l (+ i 1))))))
+                          (c 'c))
+                      (list a b c)))
+        (define (swap x y) (let loop ((x x) (y y) (n 0)) (if (= n 1) (list x y) (loop y x (+ n 1)))))
+        (list (f) (g) (h) (swap 1 2))
+        SCM
+    end
+
+    # The loop-shaped cond freed the test's register before the receiver was loaded into it, so `cdr` got `cdr`.
+    it "passes a cond => clause's test value to its receiver inside a named-let loop" do
+      w(%((let loop ((c '(9 2))) (cond ((assv (car c) '((2 . 1))) => cdr) (else (loop (cdr c))))))).should eq("1")
+      w(%((define (k x) (* x 10)) (let loop ((n 0)) (cond ((and (> n 2) n) => k) (else (loop (+ n 1))))))).should eq("30")
+    end
+
+    # A quasiquote hole that leaves a register allocated (a named let's loop
+    # procedure) used to push the next hole past where the op reads it.
+    it "builds a quasiquote whose hole holds a named let" do
+      w("(define (q from hs0) `((s . ,(if (string? from) from (let loop ((hs hs0)) (cond ((null? hs) 0) ((car hs) (loop (cdr hs))) (else 1))))) (t . ,(+ 16 1))))" \
+        "(list (q \"A\" '()) (q #f '(#t #f)))").should eq(%((((s . "A") (t . 17)) ((s . 1) (t . 17)))))
+    end
+
+    # R7RS: the last expression of `and` and `or` is in tail position.
+    it "calls the last expression of and/or as a tail call" do
+      w("(let loop ((n 200000)) (or (= n 0) (loop (- n 1))))").should eq("#t")
+      w("(let loop ((n 200000)) (and (>= n 0) (if (= n 0) 'done (loop (- n 1)))))").should eq("done")
+      w("(list (or #f 7 (car '())) (and 1 #f (car '())) (or #f #f) (and 1 2))").should eq("(7 #f #f 2)")
+    end
+
     it "evaluates a counted loop's carried variables simultaneously, not sequentially" do
       # `a`'s step reads `b`'s OLD value (and vice versa isn't true here) —
       # the counted-loop lowering's direct-write optimization (bytecode_
@@ -91,6 +126,20 @@ describe "BytecodeCompiler + VM" do
     it "mutates a shared upvalue across calls" do
       w("(define (make-counter) (let ((n 0)) (lambda () (set! n (+ n 1)) n)))" \
         "(define c (make-counter)) (c) (c) (c)").should eq("3")
+    end
+
+    # Two closures over one variable share one cell, also after the frame
+    # that owned it has returned or tail-called away (each used to get a
+    # cell of its own, and once closed they no longer saw each other's set!).
+    it "shares one variable between two closures after their frame has returned" do
+      w("(define (make-pair) (let ((seen '())) (list (lambda (x) (set! seen (cons x seen))) (lambda () seen))))" \
+        "(define p (make-pair)) ((car p) 1) ((car p) 2) ((cadr p))").should eq("(2 1)")
+    end
+
+    it "lets a loop procedure see what a sibling procedure set! after the loop started" do
+      w("(define (f) (let ((seen '())) (define (add! x) (set! seen (cons x seen)))" \
+        "  (let loop ((n 2)) (if (= n 0) (list seen ((lambda () seen))) (begin (add! n) (loop (- n 1)))))))" \
+        "(f)").should eq("((1 2) (1 2))")
     end
 
     it "captures each loop iteration's own value independently (not aliased)" do

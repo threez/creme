@@ -1954,35 +1954,45 @@ static Value bi_read_line(VM *vm, Value *args, int nargs) {
   return result;
 }
 
+/* Bytes after a UTF-8 lead byte: 0 for ASCII (and for a stray continuation
+ * byte, read as one character). */
+static int utf8_extra_bytes(int lead) {
+  if ((lead & 0xE0) == 0xC0) return 1;
+  if ((lead & 0xF0) == 0xE0) return 2;
+  if ((lead & 0xF8) == 0xF0) return 3;
+  return 0;
+}
+
+/* The next byte of an input port, or EOF. */
+static int port_next_byte(Port *p) {
+  if (p->kind == PORT_KIND_STDIN) return fgetc(stdin);
+  if (p->kind == PORT_KIND_INPUT_FILE) return fgetc(p->file);
+  if (p->pos >= p->len && !filter_refill(p)) return EOF;
+  return (unsigned char)p->buf[p->pos++];
+}
+
 /* (read-string k [port]) -- note the arg order (k first, port second),
- * unlike read-line/read-char's (port only). Mirrors native's own
- * read_string (io.cr) exactly: ALL k characters must be available or
- * this returns an eof-object -- native builds this on Crystal's
- * IO#read_fully?, which fills the whole buffer or fails, rather than
- * R7RS's more literal "up to k, or as many as available" wording;
- * matched here for consistency with native rather than diverging on
- * this edge case (confirmed by direct comparison: native's own
- * `(read-string 10 (open-input-string "hi"))` is `#<eof>`, not "hi"). */
+ * unlike read-line/read-char's (port only). Up to k characters (UTF-8
+ * sequences, not bytes): fewer when the input ends first, the eof-object
+ * only when none are left (R7RS 6.13.2), as native's read_string (io.cr). */
 static Value bi_read_string(VM *vm, Value *args, int nargs) {
   int64_t k = creme_arg_int(args, nargs, 0, "read-string");
   if (k < 0) creme_abort("read-string: count must be non-negative");
   Port *p = input_port_arg(vm, args, nargs, 1, "read-string");
-  char *buf = GC_MALLOC((size_t)(k ? k : 1));
-  int64_t n = 0;
-  if (p->kind == PORT_KIND_STDIN || p->kind == PORT_KIND_INPUT_FILE) {
-    FILE *stream = p->kind == PORT_KIND_STDIN ? stdin : p->file;
-    while (n < k) {
-      int c = fgetc(stream);
-      if (c == EOF) break;
-      buf[n++] = (char)c;
+  char *buf = GC_MALLOC((size_t)(k ? k * 4 : 1));
+  int64_t n = 0, chars = 0;
+  while (chars < k) {
+    int c = port_next_byte(p);
+    if (c == EOF) break;
+    buf[n++] = (char)c;
+    for (int extra = utf8_extra_bytes(c); extra > 0; extra--) {
+      int d = port_next_byte(p);
+      if (d == EOF) break;
+      buf[n++] = (char)d;
     }
-  } else {
-    while (n < k) {
-      if (p->pos >= p->len && !filter_refill(p)) break;
-      while (n < k && p->pos < p->len) buf[n++] = p->buf[p->pos++];
-    }
+    chars++;
   }
-  if (n < k) return bi_eof_object(vm, NULL, 0);
+  if (k > 0 && n == 0) return bi_eof_object(vm, NULL, 0);
   return v_str(buf, (int)n);
 }
 

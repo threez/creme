@@ -1213,6 +1213,13 @@ module Creme
           # must still run first, same as the no-guard-found path above.
           drain_unwind_stack
           raise ex
+        rescue ex : Exception
+          # Anything else a builtin raised from Crystal itself (a Regex::Error
+          # from PCRE, an IO error, ...) is a Scheme error with its message:
+          # guard catches it, and uncaught it reports that message.
+          result = handle_guarded_error(SchemeRuntimeError.new(ex.message || ex.class.name))
+          return result unless result.nil?
+          frame, base, instructions = refresh_frame
         end
       end
     end
@@ -1858,6 +1865,7 @@ module Creme
     # execute against it.
     private def close_upvalues(frame : CallFrame) : Nil
       frame.opened_upvalues.try(&.each(&.close!))
+      frame.opened_upvalues = nil
     end
 
     # Delivers a Return value and pops the current activation (@depth -= 1;
@@ -1901,14 +1909,26 @@ module Creme
       end
       upvalues = proto.upvalues.map do |desc|
         if desc.from_parent_local?
-          upvalue = Upvalue.new(@stack, frame.base + desc.index)
-          (frame.opened_upvalues ||= [] of Upvalue) << upvalue
-          upvalue
+          open_upvalue(frame, frame.base + desc.index)
         else
           closure_of(frame).upvalues[desc.index]
         end
       end
       BytecodeClosure.new(proto, upvalues, frame.root_env)
+    end
+
+    # The cell for register `slot` of `frame`'s activation. Every closure
+    # over one variable must share one cell: an earlier closure of this
+    # activation that captured the same register already opened it, and a
+    # second cell would, once the frame exits and both are closed, keep its
+    # own copy, so a `set!` through one closure would no longer be seen by
+    # the other (the classic counter pair, or a loop procedure reading a
+    # variable a sibling procedure changes). The compiler never hands a
+    # captured register to another variable within an activation
+    # (FunctionCompiler#captured_registers), so the slot names the binding.
+    private def open_upvalue(frame : CallFrame, slot : Int32) : Upvalue
+      opened = frame.opened_upvalues ||= [] of Upvalue
+      opened.find(&.open_on?(@stack, slot)) || Upvalue.new(@stack, slot).tap { |upvalue| opened << upvalue }
     end
 
     # Backs define-values/let-values/let*-values: `src` (a producer's
@@ -1939,7 +1959,7 @@ module Creme
     # QQList/QQVector/QQSpliceItem), with each hole pulling its pre-evaluated
     # value from `@stack.unsafe_fetch(hole_base + idx)` (idx threaded through
     # and returned alongside the built value) — see compile_quasiquote/
-    # compile_qq_holes for why the traversal order here must match exactly
+    # collect_qq_holes for why the traversal order here must match exactly
     # how those compiled each hole into its own contiguous register.
     private def build_qq(t : QQTemplate, hole_base : Int32, idx : Int32) : {SchemeValue, Int32}
       case t

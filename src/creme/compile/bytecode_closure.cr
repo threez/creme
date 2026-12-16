@@ -35,6 +35,11 @@ module Creme
       end
     end
 
+    # Whether this cell is still open on `registers[index]`.
+    def open_on?(registers : Array(SchemeValue), index : Int32) : Bool
+      (regs = @registers) ? regs.same?(registers) && @index == index : false
+    end
+
     def close! : Nil
       return unless regs = @registers
       @value = regs[@index]
