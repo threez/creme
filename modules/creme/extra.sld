@@ -56,10 +56,13 @@
          (do ((%times-i 0 (+ %times-i 1))) ((= %times-i n))
            body ...))))
 
+    ;; filter, foldr, take, any and every loop rather than recurse, so a long
+    ;; list (more than the VM's call depth, about 5000) works.
     (define (filter pred lst)
-      (cond ((null? lst) '())
-            ((pred (car lst)) (cons (car lst) (filter pred (cdr lst))))
-            (else (filter pred (cdr lst)))))
+      (let loop ((lst lst) (acc '()))
+        (cond ((null? lst) (reverse acc))
+              ((pred (car lst)) (loop (cdr lst) (cons (car lst) acc)))
+              (else (loop (cdr lst) acc)))))
 
     (define (reduce f init lst)
       (if (null? lst)
@@ -69,15 +72,17 @@
     (define foldl reduce)
 
     (define (foldr f init lst)
-      (if (null? lst)
-          init
-          (f (car lst) (foldr f init (cdr lst)))))
+      (let loop ((lst (reverse lst)) (acc init))
+        (if (null? lst)
+            acc
+            (loop (cdr lst) (f (car lst) acc)))))
 
     ;; (take lst n) / (drop lst n) — SRFI-1: the first n elements, and the
     ;; suffix after them. Clamp at the list end (never error on a short list)
     ;; and treat n<=0 as "none"/"all" respectively.
     (define (take lst n)
-      (if (or (<= n 0) (null? lst)) '() (cons (car lst) (take (cdr lst) (- n 1)))))
+      (let loop ((lst lst) (n n) (acc '()))
+        (if (or (<= n 0) (null? lst)) (reverse acc) (loop (cdr lst) (- n 1) (cons (car lst) acc)))))
 
     (define (drop lst n)
       (if (or (<= n 0) (null? lst)) lst (drop (cdr lst) (- n 1))))
@@ -103,20 +108,20 @@
     ;; (any pred list...) / (every pred list...) — SRFI-1: short-circuit
     ;; on the first success/failure, stopping at the shortest list.
     (define (any pred . lists)
-      (if (null? (car lists))
-          #f
-          (or (apply pred (map car lists))
-              (apply any pred (map cdr lists)))))
+      (let loop ((lists lists))
+        (if (memq '() lists)
+            #f
+            (or (apply pred (map car lists))
+                (loop (map cdr lists))))))
 
     (define (every pred . lists)
-      (if (null? (car lists))
-          #t
-          (let ((result (apply pred (map car lists))))
-            (if result
-                (if (null? (cdr (car lists)))
-                    result
-                    (apply every pred (map cdr lists)))
-                #f))))
+      (let loop ((lists lists))
+        (if (memq '() lists)
+            #t
+            (let ((result (apply pred (map car lists))))
+              (cond ((not result) #f)
+                    ((memq '() (map cdr lists)) result)
+                    (else (loop (map cdr lists))))))))
 
     (define (count pred . lists)
       (let loop ((lists lists) (total 0))

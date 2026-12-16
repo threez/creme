@@ -15,8 +15,8 @@
 ;;                                      less? (a proper "a should come
 ;;                                      before b" predicate, e.g. < for
 ;;                                      ascending numbers, string<? for
-;;                                      ascending strings). A plain,
-;;                                      recursive top-down merge sort --
+;;                                      ascending strings). A plain
+;;                                      top-down merge sort --
 ;;                                      O(n log n), and stable (two
 ;;                                      elements neither less? than the
 ;;                                      other keep their original relative
@@ -46,12 +46,19 @@
     ;; Picks from `a` on a tie (not less? in either direction) so an
     ;; earlier-in-the-original-list element stays earlier -- this is what
     ;; makes the whole sort stable.
+    ;; A loop, not a recursion per element: a list longer than the VM's call
+    ;; depth (about 5000) must sort too.
     (define (merge-sorted less? a b)
-      (cond
-       ((null? a) b)
-       ((null? b) a)
-       ((less? (car b) (car a)) (cons (car b) (merge-sorted less? a (cdr b))))
-       (else (cons (car a) (merge-sorted less? (cdr a) b)))))
+      (let loop ((a a) (b b) (acc '()))
+        (cond
+         ((null? a) (append-reverse acc b))
+         ((null? b) (append-reverse acc a))
+         ((less? (car b) (car a)) (loop a (cdr b) (cons (car b) acc)))
+         (else (loop (cdr a) b (cons (car a) acc))))))
+
+    ;; (reverse acc) followed by tail, without building the reversed list twice.
+    (define (append-reverse acc tail)
+      (if (null? acc) tail (append-reverse (cdr acc) (cons (car acc) tail))))
 
     ;; (list-sort less? lst) -> see this file's own header comment.
     (define (list-sort less? lst)
