@@ -147,6 +147,32 @@
 ;;                                      -> "\x2013;") or drops; a surrogate or a
 ;;                                      number past #x10FFFF is U+FFFD.
 ;;                                      Anything else stays as it is.
+;;   (html->text html ['skip tags] ['block tags])
+;;                                    — the readable text of an HTML
+;;                                      document or fragment, for mail
+;;                                      bodies and web pages: text runs
+;;                                      collapse to single spaces (<pre>
+;;                                      keeps its lines), block tags start
+;;                                      a new line, <p>, headings, lists,
+;;                                      tables and quotes stand apart by one
+;;                                      blank line, <br> breaks the line,
+;;                                      table cells are spaced, references
+;;                                      are unescaped. The content of the
+;;                                      'skip tags is left out (default:
+;;                                      head script style title template
+;;                                      noscript); 'block replaces the list
+;;                                      of line-breaking tags. Comments,
+;;                                      <!...> and <?...> are dropped; an
+;;                                      unfinished tag at the end too. Not
+;;                                      an HTML5 parser: no tree, no
+;;                                      implied end tags beyond <body>
+;;                                      closing <head>.
+;;   (text->html text)               — plain text as a simple mail body:
+;;                                      "<div><p>...</p>\n<p>...</p></div>",
+;;                                      paragraphs at blank lines, line
+;;                                      breaks as "<br>\n", & < > escaped,
+;;                                      http(s) URLs linked (a trailing
+;;                                      . , ; : ) stays outside the link).
 ;;
 ;; Not auto-imported anywhere — every script that wants any of this must
 ;; (import (creme html)) explicitly, same as any other file-based library.
@@ -155,8 +181,8 @@
 (define-library (creme html)
   (export html-document->string html-document-write! html-escape html-fold html-merge-pieces
           html-pieces->body html-render html-style html->string html-tag html-text html-void-tag
-          html! html-write! write-dynamic-attr html-unescape)
-  (import (scheme base) (scheme write) (creme string) (creme css) (creme regex) (creme html-entities))
+          html! html-write! write-dynamic-attr html-unescape html->text text->html)
+  (import (scheme base) (scheme write) (scheme char) (creme string) (creme css) (creme regex) (creme html-entities))
   (begin
     (define html-escape-table
       (list (cons #\& "&amp;") (cons #\< "&lt;") (cons #\> "&gt;") (cons #\" "&quot;") (cons #\' "&#39;")))
@@ -583,6 +609,220 @@
              (title ,title)
              ,(if (> (string-length css-text) 0) `(style (raw ,css-text)) #f))
             (body ,body))))))
+
+    ;; ---- reading HTML as text --------------------------------------------------
+
+    (define html-text-skip '("head" "script" "style" "title" "template" "noscript"))
+    (define html-text-block
+      '("address" "article" "aside" "blockquote" "br" "dd" "div" "dl" "dt" "fieldset" "figcaption" "figure"
+        "footer" "form" "h1" "h2" "h3" "h4" "h5" "h6" "header" "hr" "li" "main" "nav" "ol" "p" "pre" "section"
+        "table" "tr" "ul"))
+    (define html-text-paragraph '("blockquote" "dl" "h1" "h2" "h3" "h4" "h5" "h6" "ol" "p" "pre" "table" "ul"))
+    ;; what may stand in <head>; anything else, or visible text, ends it (HTML5's "in head" mode)
+    (define html-head-content '("base" "basefont" "bgsound" "link" "meta" "noscript" "script" "style" "template" "title"))
+    ;; elements whose content is not markup: it runs to the matching end tag
+    (define html-raw-text '("script" "style" "textarea" "title" "xmp"))
+
+    (define (html-text-option opts key default)
+      (let loop ((o opts))
+        (cond ((or (null? o) (null? (cdr o))) default)
+              ((eq? (car o) key) (cadr o))
+              (else (loop (cddr o))))))
+
+    (define (html-space? c)
+      (or (char=? c #\space) (char=? c #\tab) (char=? c #\newline) (char=? c #\return)
+          (char=? c (integer->char 12)) (char=? c (integer->char #xa0))))
+
+    (define html-space-run (regexp "[ \\t\\n\\r\\f\\x{a0}]+"))
+
+    ;; A tag's name: the characters up to a space, "/" or ">".
+    (define html-tag-name-rx (regexp "[^ \\t\\n\\r\\f\\x{a0}/>]*"))
+
+    ;; The rest of a tag after its name, up to and with its ">": a quote right after "=" (spaces between) opens a
+    ;; value that runs to the same quote and may hold ">"; any other quote is an ordinary character. \G anchors it
+    ;; where the search starts, and the possessive repeats keep a value without its closing quote from matching
+    ;; another way, so such a tag does not end.
+    (define html-tag-rest-rx
+      (regexp "\\G(?:=[ \\t\\n\\r\\f\\x{a0}]*+(?:\"[^\"]*+\"|'[^']*+'|(?![\"']))|[^>=])*+>"))
+
+    ;; the index of the first needle in s at or after i, #f if none (html-find-ci: ASCII case ignored). Both search
+    ;; from the string's cached position, not from its start.
+    (define (html-find s needle i) (and (<= i (string-length s)) (string-index-of s needle i)))
+    (define (html-find-ci s needle i)
+      (let ((found (and (<= i (string-length s))
+                        (regexp-match-positions (regexp (string-append "(?i)" (regexp-quote needle))) s i))))
+        (and found (caar found))))
+
+    ;; the index past the name of a tag whose name starts at i
+    (define (html-name-end s i) (cdar (regexp-match-positions html-tag-name-rx s i)))
+
+    ;; after the name of a tag that starts at i: the index past its ">" (quoted attribute values may hold ">"),
+    ;; #f when the tag does not end
+    (define (html-tag-end s i)
+      (let ((found (and (<= i (string-length s)) (regexp-match-positions html-tag-rest-rx s i))))
+        (and found (cdar found))))
+
+    (define (html->text html . opts)
+      (let* ((skip-tags (html-text-option opts 'skip html-text-skip))
+             (block-tags (html-text-option opts 'block html-text-block))
+             (n (string-length html))
+             (lines '())                 ; finished lines, last first
+             (line (open-output-string))
+             (col 0)
+             (space? #f)                 ; a space is due before the next word
+             (pending 0)                 ; 1: start a new line, 2: and leave a blank line
+             (skipping '())              ; the open skipped elements, innermost first
+             (pre 0))
+        (define (finish-line!)
+          (set! lines (cons (get-output-string line) lines))
+          (set! line (open-output-string))
+          (set! col 0)
+          (set! space? #f))
+        (define (apply-pending!)
+          (when (> pending 0)
+            (when (> col 0) (finish-line!))
+            (when (and (= pending 2) (pair? lines) (not (string=? (car lines) "")))
+              (set! lines (cons "" lines)))
+            (set! pending 0)))
+        (define (break! kind) (set! pending (max pending kind)) (set! space? #f))
+        (define (char! c)
+          (write-char c line)
+          (set! col (+ col 1)))
+        (define (leave-head!)
+          (set! skipping (let drop ((s skipping))
+                           (cond ((null? s) '())
+                                 ((string=? (car s) "head") (drop (cdr s)))
+                                 (else (cons (car s) (drop (cdr s))))))))
+        (define (text! s)
+          (when (and (equal? skipping '("head")) (not (string=? (regexp-replace-all html-space-run "" s) "")))
+            (leave-head!))
+          (when (and (null? skipping) (not (string=? s "")))
+            (if (> pre 0)
+                (let ((lines (string-split (string-replace s "\r" "") "\n")))
+                  (apply-pending!)
+                  (write-string (car lines) line)
+                  (set! col (+ col (string-length (car lines))))
+                  (for-each (lambda (l) (finish-line!) (write-string l line) (set! col (string-length l)))
+                            (cdr lines)))
+                ;; one space for each run of whitespace; a space at either end joins this text to its neighbours
+                (let* ((run (regexp-replace-all html-space-run " " s))
+                       (lead? (string-prefix? run " "))
+                       (trail? (and (> (string-length run) 1) (string-suffix? run " ")))
+                       (core (substring run (if lead? 1 0) (- (string-length run) (if trail? 1 0)))))
+                  (cond ((string=? core "") (when (> col 0) (set! space? #t)))
+                        (else
+                         (apply-pending!)
+                         (when (and (or space? lead?) (> col 0)) (write-char #\space line) (set! col (+ col 1)))
+                         (write-string core line)
+                         (set! col (+ col (string-length core)))
+                         (set! space? trail?)))))))
+        (define (start-tag! name)
+          (when (and (member "head" skipping) (not (member name html-head-content)))
+            (leave-head!))
+          (cond ((and (member name skip-tags) (not (member name void-elements)))
+                 (set! skipping (cons name skipping))))
+          (when (null? skipping)
+            (cond ((string=? name "br")
+                   (apply-pending!)
+                   (if (and (= col 0) (null? lines)) #f (finish-line!)))
+                  ((member name block-tags) (break! (if (member name html-text-paragraph) 2 1))))
+            (when (string=? name "pre") (set! pre (+ pre 1)))))
+        (define (end-tag! name)
+          (if (member name skipping)
+              (set! skipping (let drop ((s skipping)) (if (string=? (car s) name) (cdr s) (drop (cdr s)))))
+              (when (null? skipping)
+                (when (and (string=? name "pre") (> pre 0)) (set! pre (- pre 1)))
+                (cond ((member name '("td" "th")) (when (> col 0) (set! space? #t)))
+                      ((and (member name block-tags) (not (string=? name "br")))
+                       (break! (if (member name html-text-paragraph) 2 1)))))))
+        (let loop ((i 0))
+          (when (< i n)
+            (let ((lt (html-find html "<" i)))
+              (if (not lt)
+                  (text! (html-unescape (substring html i n)))
+                  (begin
+                    (when (> lt i) (text! (html-unescape (substring html i lt))))
+                    (let ((next (and (< (+ lt 1) n) (string-ref html (+ lt 1)))))
+                      (cond
+                        ((not next) (text! "<") (loop n))
+                        ((and (<= (+ lt 4) n) (string=? (substring html lt (+ lt 4)) "<!--"))
+                         (let ((close (html-find html "-->" (+ lt 4))))
+                           (loop (if close (+ close 3) n))))
+                        ((or (char=? next #\!) (char=? next #\?))
+                         (let ((close (html-find html ">" lt)))
+                           (loop (if close (+ close 1) n))))
+                        ((or (char-alphabetic? next)
+                             (and (char=? next #\/) (< (+ lt 2) n) (char-alphabetic? (string-ref html (+ lt 2)))))
+                         (let* ((end? (char=? next #\/))
+                                (name-start (+ lt (if end? 2 1)))
+                                (name-end (html-name-end html name-start))
+                                (name (string-downcase (substring html name-start name-end)))
+                                (after (html-tag-end html name-end)))
+                           (cond
+                             ((not after) (loop n))
+                             (end? (end-tag! name) (loop after))
+                             ((member name html-raw-text)
+                              (let* ((close (html-find-ci html (string-append "</" name) after))
+                                     (content (substring html after (or close n))))
+                                (start-tag! name)
+                                (text! (if (member name '("textarea" "title")) (html-unescape content) content))
+                                (end-tag! name)
+                                (loop (if close (or (html-tag-end html (+ close 2 (string-length name))) n) n))))
+                             (else (start-tag! name) (loop after)))))
+                        (else (text! "<") (loop (+ lt 1))))))))))
+        (when (> col 0) (finish-line!))
+        ;; the lines in order, without trailing spaces, blank runs folded to one, none at either end
+        (let fold ((ls lines) (out '()))
+          (if (null? ls)
+              (let trim-end ((out (reverse out)))
+                (if (and (pair? out) (string=? (car out) "")) (trim-end (cdr out))
+                    (string-join (let trim-start ((o (reverse out)))
+                                   (if (and (pair? o) (string=? (car o) "")) (trim-start (cdr o)) o))
+                                 "\n")))
+              (let ((l (html-rtrim (car ls))))
+                (fold (cdr ls) (if (and (string=? l "") (pair? out) (string=? (car out) "")) out (cons l out))))))))
+
+    (define (html-rtrim s)
+      (let loop ((k (string-length s)))
+        (if (and (> k 0) (html-space? (string-ref s (- k 1)))) (loop (- k 1)) (substring s 0 k))))
+
+    ;; ---- plain text as a mail body ----------------------------------------------
+
+    (define text-url-rx (regexp "https?://[^\\s<>\"]+"))
+    (define text-paragraph-rx (regexp "\\n\\s*\\n"))
+
+    (define (text-escape s)
+      (string-replace (string-replace (string-replace s "&" "&amp;") "<" "&lt;") ">" "&gt;"))
+
+    (define (text-strip-url-tail url)
+      (let loop ((k (string-length url)))
+        (if (and (> k 0) (memv (string-ref url (- k 1)) '(#\. #\, #\; #\: #\))))
+            (loop (- k 1))
+            (substring url 0 k))))
+
+    (define (text-link-urls s)
+      (let ((out (open-output-string)))
+        (let loop ((start 0))
+          (let ((m (regexp-match-positions text-url-rx s start)))
+            (if (not m)
+                (begin (write-string (substring s start (string-length s)) out) (get-output-string out))
+                (let* ((whole (substring s (caar m) (cdar m)))
+                       (url (text-strip-url-tail whole)))
+                  (write-string (substring s start (caar m)) out)
+                  (write-string (string-append "<a href=\"" url "\">" url "</a>") out)
+                  (write-string (substring whole (string-length url) (string-length whole)) out)
+                  (loop (cdar m))))))))
+
+    (define (text->html text)
+      (string-append
+       "<div>"
+       (string-join (map (lambda (para)
+                           (string-append "<p>" (string-replace (text-link-urls (text-escape (string-trim para))) "\n" "<br>\n")
+                                          "</p>"))
+                         (let ((parts (regexp-split text-paragraph-rx (string-trim text))))
+                           (if (null? parts) '("") parts)))
+                    "\n")
+       "</div>"))
 
     ;; ---- table style --------------------------------------------------------
 

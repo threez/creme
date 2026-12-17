@@ -2,6 +2,7 @@
 # do not edit. `require "creme/library/mail"` compiles it into a
 # program, with every library it imports.
 require "../core"
+require "./regex"
 require "./scheme/base"
 require "./scheme/char"
 require "./string"

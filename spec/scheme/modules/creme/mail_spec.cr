@@ -79,3 +79,47 @@ describe "(creme mail) strict" do
     end
   end
 end
+
+describe "(creme mail) strip-quoted-reply and automated-mail-signs" do
+  it "keeps the sender's own text of a reply" do
+    {
+      %("Thanks, done.\\n\\nBest\\nVL\\n-- \\nSig line\\n\\nOn Wed, Dec 16, 2026 at 9:00 AM Anna <a@x.de> wrote:\\n> question?") => %("Thanks, done.\\n\\nBest\\nVL"),
+      %("Ok!\\n\\nAm Mi., 16. Dez. 2026 um 09:00 Uhr schrieb Anna Weber <\\na@x.de>:\\n> Frage")                                 => %("Ok!"),
+      %("See below\\n\\n-----Original Message-----\\nFrom: x\\nSent: y")                                                         => %("See below"),
+      %("Fwd note\\n\\n---------- Forwarded message ---------\\nFrom: x")                                                        => %("Fwd note"),
+      %("Reply\\n\\nFrom: Anna Weber <a@x.de>\\nSent: Wednesday\\nTo: me")                                                       => %("Reply"),
+      %("Reply\\n\\n________________\\nVon: Anna")                                                                               => %("Reply"),
+      %("Nothing quoted here.\\nFrom: the start, it went well.")                                                                 => %("Nothing quoted here.\\nFrom: the start, it went well."),
+      %("> q1\\nanswer 1\\n> q2\\nanswer 2\\n\\n> trailing\\n")                                                                  => %("answer 1\\nanswer 2"),
+      %("")                                                                                                                      => %(""),
+    }.each do |text, own|
+      w("(strip-quoted-reply #{text})").should eq(own)
+    end
+    w(%((strip-quoted-reply "> q1\\nanswer 1\\n> q2\\nanswer 2\\n\\n> trailing\\n" 'inline #t))).should eq(%("> q1\\nanswer 1\\n> q2\\nanswer 2"))
+    w(%((strip-quoted-reply "Thanks.\\n-- \\nSig" 'signature #t))).should eq(%("Thanks.\\n--\\nSig"))
+  end
+
+  it "names the signs of automated mail, in order" do
+    w(%((automated-mail-signs '(("Auto-Submitted" . "auto-replied")) 'subject "Out of office: back Monday"))).should eq("(auto-reply)")
+    w(%((automated-mail-signs '((x-github-reason . "mention") (list-id . "<r.github.com>") (precedence . "list")) 'from "notifications@github.com")))
+      .should eq("(github list)")
+    w(%((automated-mail-signs '(("X-JIRA-Fingerprint" . "a") ("Auto-Submitted" . "auto-generated")) 'from "jira@company.com")))
+      .should eq("(jira automated)")
+    {
+      %('(("X-Confluence-Space" . "X")))                                                    => "confluence",
+      %('() 'from "Calendar-Notification@google.com")                                       => "calendar",
+      %('() 'from "anna@x.de" 'subject "Einladung: Planung")                                => "calendar",
+      %('() 'from "anna@x.de" 'calendar-part #t)                                            => "calendar",
+      %('() 'from "anna@x.de" 'subject "Termin mit Hinweis abgesagt: Planung")              => "calendar",
+      %('(("Precedence" . "bulk")) 'from "news@shop.de")                                    => "bulk",
+      %('() 'from "no-reply@accounts.google.com")                                           => "automated",
+      %('() 'from "do_not_reply@shop.de")                                                   => "automated",
+      %('() 'from "no_reply.billing@shop.de")                                               => "automated",
+      %('() 'from "MAILER_DAEMON@mx.shop.de")                                               => "automated",
+      %('() 'from "anna.noreplyer@x.de")                                                    => "#f",
+      %('(("Auto-Submitted" . "no")) 'from "anna@x.de" 'subject "Re: Einladung zum Essen?") => "#f",
+    }.each do |args, kind|
+      w("(automated-mail-kind #{args})").should eq(kind)
+    end
+  end
+end

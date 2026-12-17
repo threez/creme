@@ -289,3 +289,17 @@ describe "(creme mime)" do
       SCM
   end
 end
+
+describe "(creme mime) alternative-message with a list of parts" do
+  it "writes any number of text parts that read back" do
+    w(<<-'SCM').should eq(%((("multipart/alternative" "text/plain" "text/vnd.google.email-reaction+json" "text/html") ("Reacted with 👍\\n" "{\\"emoji\\":\\"👍\\",\\"version\\":1}\\n" "<p>Reacted with 👍</p>\\n") #f)))
+      (let* ((text (alternative-message "Subject: Re: x\n"
+                                        '(("plain" . "Reacted with 👍") ("vnd.google.email-reaction+json" . "{\"emoji\":\"👍\",\"version\":1}")
+                                          ("html" . "<p>Reacted with 👍</p>"))))
+             (msg (parse-message (bytes->latin1 (string->utf8 text)))))
+        (list (map part-content-type (walk-parts msg))
+              (map part-text (cdr (walk-parts msg)))
+              (regexp-matches? (regexp "\n\nMIME-Version") text)))
+      SCM
+  end
+end

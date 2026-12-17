@@ -6,6 +6,7 @@ require "./css"
 require "./html-entities"
 require "./regex"
 require "./scheme/base"
+require "./scheme/char"
 require "./scheme/write"
 require "./string"
 

@@ -110,6 +110,11 @@
 ;;                                   a multipart/alternative of the two text
 ;;                                   parts, "\n" line ends -> a string; make
 ;;                                   it CRLF for SMTP
+;;   (alternative-message headers ((subtype . text) ...))
+;;                                   the same with any number of UTF-8 text
+;;                                   parts, plainest first: ("plain" . text),
+;;                                   ("html" . html), or any text/ subtype
+;;                                   ("vnd.google.email-reaction+json" ...)
 ;;   (mail-date [seconds])           "Wed, 16 Dec 2026 14:03:00 +0100": the
 ;;                                   time in the local zone
 ;;   (parsedate-tz text)             email.utils' _parsedate_tz: a Date
@@ -877,14 +882,6 @@
            (make-part headers #f (list (parse-message body)) default-type))
           (else p0))))
 
-    (define (regex-quote s)
-      (let ((out (open-output-string)))
-        (for-each (lambda (c)
-                    (unless (or (char-alphabetic? c) (char-numeric? c)) (write-char #\\ out))
-                    (write-char c out))
-                  (string->list s))
-        (get-output-string out)))
-
     ;; The last line end of a part's payload belongs to the boundary after it.
     ;; (feedparser strips it from the message it created last: a message/* part's inner message, never a
     ;; multipart, even one whose boundary is missing.)
@@ -897,7 +894,7 @@
             (else p)))
 
     (define (split-multipart headers body boundary default-type digest?)
-      (let* ((rx (regexp (string-append "(?m)^--" (regex-quote boundary) "(--)?[ \t]*(?:\r\n|\r|\n|$)")))
+      (let* ((rx (regexp (string-append "(?m)^--" (regexp-quote boundary) "(--)?[ \t]*(?:\r\n|\r|\n|$)")))
              (child-type (if digest? "message/rfc822" "text/plain"))
              (len (string-length body)))
         ;; the boundary lines: (start end close?) ...
@@ -1457,21 +1454,32 @@
       (string-append "===============" (string-pad (number->string (random-integer-below maxsize)) 19 "0") "=="))
 
     ;; The multipart/alternative body as email.generator writes it (policy.default, "\n").
-    (define (alternative-message header-lines plain html)
-      (let-values (((pcte ppayload) (text-part-encode plain))
-                   ((hcte hpayload) (text-part-encode html)))
-        (let* ((part1 (string-append "Content-Type: text/plain; charset=\"utf-8\"\nContent-Transfer-Encoding: " pcte
-                                     "\n\n" ppayload))
-               (part2 (string-append "Content-Type: text/html; charset=\"utf-8\"\nContent-Transfer-Encoding: " hcte
-                                     "\nMIME-Version: 1.0\n\n" hpayload))
-               (boundary (let try ((b (make-boundary)) (counter 0) (base #f))
-                           (let ((rx (regexp (string-append "(?m)^--" (regex-quote b) "(--)?$"))))
-                             (if (or (regexp-search rx part1) (regexp-search rx part2))
-                                 (try (string-append (or base b) "." (number->string counter)) (+ counter 1) (or base b))
-                                 b)))))
+    ;; (alternative-message headers plain html) writes the html part with its own MIME-Version line, as
+    ;; add_alternative does; the list form writes none in the parts.
+    (define (alternative-message header-lines . rest)
+      (let ((parts (cond ((and (= (length rest) 1) (list? (car rest)) (pair? (car rest)))
+                          (map (lambda (p) (alternative-part (car p) (cdr p) #f)) (car rest)))
+                         ((= (length rest) 2)
+                          (list (alternative-part "plain" (car rest) #f) (alternative-part "html" (cadr rest) #t)))
+                         (else (error "alternative-message: (headers plain html) or (headers ((subtype . text) ...))"
+                                      rest)))))
+        (let ((boundary (let try ((b (make-boundary)) (counter 0) (base #f))
+                          (let ((rx (regexp (string-append "(?m)^--" (regexp-quote b) "(--)?$"))))
+                            (if (any-part? (lambda (part) (regexp-search rx part)) parts)
+                                (try (string-append (or base b) "." (number->string counter)) (+ counter 1) (or base b))
+                                b)))))
           (string-append header-lines
                          "MIME-Version: 1.0\nContent-Type: multipart/alternative;\n boundary=\"" boundary "\"\n\n"
-                         "--" boundary "\n" part1 "\n--" boundary "\n" part2 "\n--" boundary "--\n"))))
+                         (apply string-append (map (lambda (part) (string-append "--" boundary "\n" part "\n")) parts))
+                         "--" boundary "--\n"))))
+
+    (define (alternative-part subtype text mime-version?)
+      (let-values (((cte payload) (text-part-encode text)))
+        (string-append "Content-Type: text/" subtype "; charset=\"utf-8\"\nContent-Transfer-Encoding: " cte
+                       (if mime-version? "\nMIME-Version: 1.0" "") "\n\n" payload)))
+
+    (define (any-part? pred parts)
+      (and (pair? parts) (or (pred (car parts)) (any-part? pred (cdr parts)))))
 
     (define (mail-date . seconds)
       (time->string (if (pair? seconds) (car seconds) (exact (floor (current-time)))) "%a, %d %b %Y %H:%M:%S %z" "local"))

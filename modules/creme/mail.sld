@@ -25,11 +25,39 @@
 ;;       addresses as commas say, else (("" . ""))). The headers are joined
 ;;       with ", "; one that is no string counts as "". parse-address and
 ;;       parse-addresses above are an older, looser reading.
+;;
+;; Reading a mail's text and kind:
+;;
+;;   (strip-quoted-reply text ['signature #t] ['inline #t])
+;;       the part of a reply its sender wrote: cut at the first quote marker
+;;       ("On ... wrote:", "Am ... schrieb ...:", "-----Original Message-----"
+;;       and the German and forwarded forms, a From:/Von: line followed by
+;;       Sent:/Date:/To: or their German names, a line of 8 or more "_"),
+;;       every line quoted with ">" dropped, trailing blank lines and spaces
+;;       removed. A "-- " signature is cut too unless 'signature #t; 'inline
+;;       #t keeps the ">" lines that come before text of the sender's own
+;;       (an inline reply) and drops only the trailing ones. The text itself
+;;       when nothing is quoted.
+;;   (automated-mail-signs headers ['from address] ['subject text]
+;;                         ['calendar-part #t])
+;;       what shows that no person wrote this mail to the reader, as a list
+;;       in this order: auto-reply (Auto-Submitted: auto-replied,
+;;       X-Autoreply, X-Autorespond, an out-of-office subject in English or
+;;       German), calendar (an invitation or reply subject, a text/calendar
+;;       part, calendar-notification@), github (X-GitHub-Reason, github.com),
+;;       jira (X-JIRA-Fingerprint), confluence (an X-Confluence-* header),
+;;       list (List-Id, List-Unsubscribe, Precedence: list), bulk (Precedence:
+;;       bulk or junk), automated (any other Auto-Submitted but "no", or a
+;;       no-reply, do-not-reply (with "-", "_" or nothing between),
+;;       mailer-daemon (likewise), postmaster or bounce
+;;       sender). headers: an alist, names as strings or symbols in any case.
+;;   (automated-mail-kind headers ...) -> the first of those signs, or #f.
 ;; ===========================================================================
 
 (define-library (creme mail)
-  (import (scheme base) (scheme char) (creme string))
-  (export parse-address parse-addresses parse-address-strict parse-addresses-strict)
+  (import (scheme base) (scheme char) (creme string) (creme regex))
+  (export parse-address parse-addresses parse-address-strict parse-addresses-strict
+          strip-quoted-reply automated-mail-signs automated-mail-kind)
   (begin
     ;; Splits at the commas outside "quotes", <angle brackets> and (comments).
     (define (split-addresses s)
@@ -335,4 +363,104 @@
       (if (not (string? header))
           (cons "" "")
           (let ((pairs (post-parse (address-list (pre-parse header)))))
-            (if (= (length pairs) 1) (car pairs) (cons "" "")))))))
+            (if (= (length pairs) 1) (car pairs) (cons "" "")))))
+
+    ;; ---- the sender's own text of a reply ----------------------------------
+
+    (define quote-marker
+      (regexp
+       (string-append
+        "(?mi)^(?:(?:On\\s[^\\n]{3,200}?(?:\\n[^\\n]{0,200}?)?\\s?wrote:"
+        "|Am\\s[^\\n]{3,200}?(?:\\n[^\\n]{0,200}?)?\\s?schrieb[^\\n]{0,200}?(?:\\n[^\\n]{0,200}?)?:"
+        "|_{8,})[ \\t]*$"
+        "|-{2,}\\s*(?:Original Message|Ursprüngliche Nachricht|Forwarded message|Weitergeleitete Nachricht)\\s*-{2,}"
+        "|(?:From|Von):\\s[^\\n]+\\n(?:Sent|Gesendet|Date|Datum|To|An):\\s)")))
+    (define signature-marker (regexp "(?m)^--[ \\t]?$"))
+
+    (define (option-value opts key default)
+      (let loop ((o opts))
+        (cond ((or (null? o) (null? (cdr o))) default)
+              ((eq? (car o) key) (cadr o))
+              (else (loop (cddr o))))))
+
+    (define (cut-at re text)
+      (let ((m (regexp-match-positions re text))) (if m (substring text 0 (caar m)) text)))
+
+    (define (quoted-line? line) (string-prefix? (string-trim line) ">"))
+    (define (blank-line? line) (string=? (string-trim line) ""))
+
+    (define (strip-quoted-reply text . opts)
+      (let* ((text (cut-at quote-marker text))
+             (text (if (option-value opts 'signature #f) text (cut-at signature-marker text)))
+             (lines (string-lines text))
+             (lines (if (option-value opts 'inline #f)
+                        (reverse (let drop ((ls (reverse lines)))
+                                   (if (and (pair? ls) (or (quoted-line? (car ls)) (blank-line? (car ls))))
+                                       (drop (cdr ls))
+                                       ls)))
+                        (let keep ((ls lines) (out '()))
+                          (cond ((null? ls) (reverse out))
+                                ((quoted-line? (car ls)) (keep (cdr ls) out))
+                                (else (keep (cdr ls) (cons (car ls) out))))))))
+        ;; no trailing spaces on a line, no blank lines at the end
+        (let trim ((ls (reverse (map (lambda (l) (string-trim-right-spaces l)) lines))))
+          (if (and (pair? ls) (string=? (car ls) ""))
+              (trim (cdr ls))
+              (string-join (reverse ls) "\n")))))
+
+    (define (string-trim-right-spaces s)
+      (let loop ((k (string-length s)))
+        (if (and (> k 0) (char-whitespace? (string-ref s (- k 1)))) (loop (- k 1)) (substring s 0 k))))
+
+    ;; ---- automated mail -----------------------------------------------------
+
+    (define autoreply-subject
+      (regexp (string-append "(?i)\\A\\s*(?:Automatic reply|Auto[- ]?reply|Autoreply|Out of (?:the )?office|"
+                             "Abwesend|Automatische Antwort|Abwesenheitsnotiz)\\b")))
+    (define calendar-subject
+      (regexp (string-append
+               "(?i)\\A\\s*(?:Invitation|Updated invitation|Invitation with note updated|New event|Accepted|Declined|"
+               "Tentatively accepted|Canceled event|Cancelled event|Event canceled|Einladung|Aktualisierte Einladung|"
+               "Einladung mit Hinweis aktualisiert|Neuer Termin|Angenommen|Abgelehnt|Mit Vorbehalt angenommen|"
+               "Vorläufig angenommen|Abgesagter Termin|Termin abgesagt|Termin mit Hinweis abgesagt)\\b")))
+    (define no-reply-local
+      (regexp "(?i)(?:^|[._+-])(?:no[-_]?reply|do[-_]?not[-_]?reply|mailer[-_]?daemon|postmaster|bounces?)(?:$|[._+-])"))
+
+    (define (header-name h) (string-downcase (if (symbol? h) (symbol->string h) h)))
+    (define (header-value headers name)
+      (let loop ((hs headers))
+        (cond ((null? hs) #f)
+              ((and (pair? (car hs)) (string=? (header-name (caar hs)) name))
+               (let ((v (cdar hs))) (if (string? v) v "")))
+              (else (loop (cdr hs))))))
+
+    (define (automated-mail-signs headers . opts)
+      (let* ((from (string-downcase (let ((f (option-value opts 'from ""))) (if (string? f) f ""))))
+             (at (string-index-of from "@"))
+             (local (if at (substring from 0 at) from))
+             (domain (if at (substring from (+ at 1) (string-length from)) ""))
+             (subject (let ((s (option-value opts 'subject ""))) (if (string? s) s "")))
+             (auto (string-downcase (string-trim (or (header-value headers "auto-submitted") "no"))))
+             (precedence (string-downcase (string-trim (or (header-value headers "precedence") ""))))
+             (sign (lambda (name test) (if test (list name) '()))))
+        (append
+         (sign 'auto-reply (or (string-prefix? auto "auto-replied") (header-value headers "x-autoreply")
+                               (header-value headers "x-autorespond") (regexp-matches? autoreply-subject subject)))
+         (sign 'calendar (or (regexp-matches? calendar-subject subject) (option-value opts 'calendar-part #f)
+                             (string=? local "calendar-notification")))
+         (sign 'github (or (header-value headers "x-github-reason")
+                           (string=? domain "github.com") (string-suffix? domain ".github.com")))
+         (sign 'jira (header-value headers "x-jira-fingerprint"))
+         (sign 'confluence (let loop ((hs headers))
+                             (and (pair? hs)
+                                  (or (and (pair? (car hs)) (string-prefix? (header-name (caar hs)) "x-confluence"))
+                                      (loop (cdr hs))))))
+         (sign 'list (or (header-value headers "list-id") (header-value headers "list-unsubscribe")
+                         (string=? precedence "list")))
+         (sign 'bulk (member precedence '("bulk" "junk")))
+         (sign 'automated (or (not (or (member auto '("no" "")) (string-prefix? auto "auto-replied")))
+                              (and (not (string=? local "")) (regexp-matches? no-reply-local local)))))))
+
+    (define (automated-mail-kind headers . opts)
+      (let ((signs (apply automated-mail-signs headers opts)))
+        (and (pair? signs) (car signs))))))
