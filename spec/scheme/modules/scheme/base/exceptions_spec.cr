@@ -144,3 +144,19 @@ describe "read-error?" do
     expect_raises(Creme::SchemeParseError) { run(")") }
   end
 end
+
+describe "error-object-message on file and read errors" do
+  it "reads their message and irritants, though they are not error-object?" do
+    w(<<-SCM).should eq(%((#f #t "()")))
+      (import (creme file))
+      (guard (e ((file-error? e)
+                 (list (error-object? e) (string? (error-object-message e))
+                       (let ((p (open-output-string))) (write (error-object-irritants e) p) (get-output-string p)))))
+        (file-read "/nonexistent/dir/file"))
+      SCM
+    w(<<-'SCM').should eq("#t")
+      (import (scheme read))
+      (guard (e ((read-error? e) (string? (error-object-message e)))) (read (open-input-string "(1 2")))
+      SCM
+  end
+end

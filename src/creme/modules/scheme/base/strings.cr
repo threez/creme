@@ -38,7 +38,7 @@ module Creme::R7RS::Strings
     if start64 < 0 || endi64 > len || start64 > endi64
       raise SchemeRuntimeError.new("substring: index out of range")
     end
-    SchemeStr.new(s.value[start64.to_i...endi64.to_i])
+    SchemeStr.new(s.char_slice(start64.to_i, endi64.to_i))
   end
 
   @[Creme::SchemeFn("string->symbol", min: 1, max: 1)]
@@ -144,7 +144,7 @@ module Creme::R7RS::Strings
     raise SchemeRuntimeError.new("string-ref: expected string, got #{s.write_string}") unless s.is_a?(SchemeStr)
     idx = int_arg(args[1], "string-ref")
     raise SchemeRuntimeError.new("string-ref: index out of range") if idx < 0 || idx >= s.value.size
-    SchemeChar.new(s.value[idx.to_i])
+    SchemeChar.new(s.char_at(idx.to_i))
   end
 
   @[Creme::SchemeFn("string->list", min: 1, max: 3)]
@@ -357,6 +357,19 @@ module Creme::R7RS::Strings
     if Lexer::FLOAT_RE.matches?(txt) && is_float_syntax && (parsed_float = txt.to_f64?)
       return SchemeFloat.new(parsed_float).as(SchemeValue)
     end
+    numeral_by_reader(txt)
+  end
+
+  # Any other numeral the reader takes: #x/#o/#b/#d/#e/#i prefixes, rationals, +inf.0/-inf.0/+nan.0, complex
+  # numbers, so (string->number s) is what reading s gives whenever that is one number. Anything else is #f.
+  private def numeral_by_reader(txt : String) : SchemeValue
+    return FALSE.as(SchemeValue) if txt.empty? || txt.each_char.any? { |char| char.whitespace? || "()[]\"';`,|".includes?(char) }
+    tokens = Lexer.tokenize(txt)
+    return FALSE.as(SchemeValue) unless tokens.size == 2 && tokens[1].kind == TokKind::EOF
+    return FALSE.as(SchemeValue) unless tokens[0].kind.in?(TokKind::IntLit, TokKind::RationalLit, TokKind::FloatLit, TokKind::ComplexLit)
+    value = Reader.new(tokens).read_form
+    number?(value) ? value : FALSE.as(SchemeValue)
+  rescue SchemeParseError | SchemeIncompleteError | SchemeRuntimeError | ArgumentError | DivisionByZeroError
     FALSE.as(SchemeValue)
   end
 

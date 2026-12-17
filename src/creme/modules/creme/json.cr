@@ -45,6 +45,66 @@ module Creme::JsonData
     end
   end
 
+  # JSON text straight to data, as to_data(JSON.parse(text)) gives it, but numbers JSON::Any cannot hold read too: an
+  # integer past Int64 as an exact bignum, a float past Float64's range as +inf.0/-inf.0 (or 0.0 below it), as
+  # Python's json reads them. A repeated key keeps its first place and its last value.
+  def parse(text : String, exact : Bool = false) : SchemeValue
+    pull = JSON::PullParser.new(text)
+    value = read_value(pull, exact)
+    pull.raise "unexpected content after the value" unless pull.kind.eof?
+    value
+  end
+
+  private def read_value(pull : JSON::PullParser, exact : Bool) : SchemeValue
+    case pull.kind
+    when .null?
+      pull.read_null
+      exact ? EOF : FALSE
+    when .bool?   then SchemeBool.of(pull.read_bool)
+    when .int?    then number(pull) { |raw| integer(raw) }
+    when .float?  then number(pull) { |raw| Creme.to_scheme(float(raw)) }
+    when .string? then SchemeStr.new(pull.read_string)
+    when .begin_array?
+      items = [] of SchemeValue
+      pull.read_array { items << read_value(pull, exact) }
+      Creme.a_to_list(items)
+    when .begin_object?
+      members = {} of String => SchemeValue
+      pull.read_object { |key| members[key] = read_value(pull, exact) }
+      return EMPTY_OBJECT if exact && members.empty?
+      Creme.a_to_list(members.map { |k, e| Cons.new(SchemeSym.of(k), e).as(SchemeValue) })
+    else
+      pull.raise "unexpected #{pull.kind}"
+    end
+  end
+
+  private def number(pull : JSON::PullParser, & : String -> SchemeValue) : SchemeValue
+    value = yield pull.raw_value
+    pull.read_next
+    value
+  end
+
+  private def integer(raw : String) : SchemeValue
+    if n = raw.to_i64?
+      Creme.to_scheme(n)
+    else
+      SchemeBigInt.new(BigInt.new(raw))
+    end
+  end
+
+  private def float(raw : String) : Float64
+    if f = raw.to_f64?
+      return f
+    end
+    negative = raw.starts_with?('-')
+    tiny = raw.downcase.includes?("e-")
+    if tiny
+      negative ? -0.0 : 0.0
+    else
+      negative ? -Float64::INFINITY : Float64::INFINITY
+    end
+  end
+
   def to_json(v : SchemeValue) : JSON::Any
     case v
     when SchemeNil    then JSON::Any.new([] of JSON::Any)
@@ -124,7 +184,7 @@ module Creme::Builtins::JsonLibrary
       end
       exact = true
     end
-    Creme::JsonData.to_data(JSON.parse(s.value), exact)
+    Creme::JsonData.parse(s.value, exact)
   rescue ex : JSON::ParseException
     raise SchemeRuntimeError.new("json->data: invalid json: #{ex.message}")
   end

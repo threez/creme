@@ -58,3 +58,17 @@ describe "(creme data)" do
     w(%((omit '((a . 1) (b . 2) (last_seen . 3)) 'a 'last-seen))).should eq("((b . 2))")
   end
 end
+
+describe "(creme data) numbers past the machine's" do
+  it "reads integers past 64 bits exactly and floats past Float64 as infinities, as Python's json does" do
+    w(%((json->data "[12345678901234567890, -9223372036854775809, 9223372036854775807, 1e400, -1e400, 1e-400, 2.5]")))
+      .should eq("(12345678901234567890 -9223372036854775809 9223372036854775807 +inf.0 -inf.0 0.0 2.5)")
+    w(%((exact? (car (json->data "[12345678901234567890]"))))).should eq("#t")
+  end
+
+  it "keeps a repeated key's first place and last value, and refuses what follows the value" do
+    w(%((json->data "{\\"a\\":1,\\"b\\":2,\\"a\\":3}"))).should eq("((a . 3) (b . 2))")
+    w(%((guard (e (#t (error-object-message e))) (json->data "[1] x"))))
+      .should eq(%("json->data: invalid json: Unexpected char 'x' at line 1, column 5"))
+  end
+end

@@ -53,6 +53,16 @@ describe "R7RS §6.14 System interface" do
     w("(import (scheme process-context)) (list? (command-line))").should eq("#t")
   end
 
+  it "command-line is what the host set, for a script it runs with arguments of its own" do
+    interp = Creme::Interpreter.new(library_search_path: ["./modules"])
+    interp.command_line = ["jaboe", "x.scm", "--days", "2"]
+    Creme.run_source(interp, <<-SCM).write_string.should eq(%((("jaboe" "x.scm" "--days" "2") "x.scm" (("days" . 2)))))
+      (import (scheme base) (scheme process-context) (creme cli))
+      (define spec (make-cli "a tool" (list (flag "days" "--days" "days" 'integer 1))))
+      (list (command-line) (substring (cli-usage spec) 0 5) (cli "a tool" (list (flag "days" "--days" "days" 'integer 1))))
+      SCM
+  end
+
   it "exit raises a catchable Creme::SchemeExit rather than terminating the host process, per this implementation's embedding contract" do
     interp = Creme::Interpreter.new(library_search_path: ["./modules"])
     expect_raises(Creme::SchemeExit) do

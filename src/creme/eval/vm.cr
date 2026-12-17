@@ -898,7 +898,7 @@ module Creme
                   # though this specific call can obviously never hit it at
                   # runtime. Widening back to the full union sidesteps that
                   # without changing anything about which overload runs.
-                  @interp.num_sub(SchemeInt.new(0_i64), first.as(SchemeValue), "-")
+                  @interp.num_negate(first.as(SchemeValue))
                 end
               else
                 first
@@ -1574,7 +1574,7 @@ module Creme
         raise SchemeRuntimeError.new("string-ref: expected string, got #{sv.write_string}") unless sv.is_a?(SchemeStr)
         idx = @interp.int_arg(regs[base + instr.c], "string-ref")
         raise SchemeRuntimeError.new("string-ref: index out of range") if idx < 0 || idx >= sv.value.size
-        regs[base + instr.a] = SchemeChar.new(sv.value[idx.to_i])
+        regs[base + instr.a] = SchemeChar.new(sv.char_at(idx.to_i))
       when Op::StrSet
         sv = regs[base + instr.a]
         raise SchemeRuntimeError.new("string-set!: expected string, got #{sv.write_string}") unless sv.is_a?(SchemeStr)
@@ -1601,7 +1601,7 @@ module Creme
         raise SchemeRuntimeError.new("string-ref: expected string, got #{sv.write_string}") unless sv.is_a?(SchemeStr)
         idx = instr.c
         raise SchemeRuntimeError.new("string-ref: index out of range") if idx < 0 || idx >= sv.value.size
-        regs[base + instr.a] = SchemeChar.new(sv.value[idx])
+        regs[base + instr.a] = SchemeChar.new(sv.char_at(idx.to_i))
       when Op::StrSetImm
         sv = regs[base + instr.a]
         raise SchemeRuntimeError.new("string-set!: expected string, got #{sv.write_string}") unless sv.is_a?(SchemeStr)
@@ -1643,7 +1643,7 @@ module Creme
         raise SchemeRuntimeError.new("string-ref: expected string, got #{sv.write_string}") unless sv.is_a?(SchemeStr)
         idx = @interp.int_arg(regs[base + instr.c], "string-ref")
         raise SchemeRuntimeError.new("string-ref: index out of range") if idx < 0 || idx >= sv.value.size
-        regs[base + instr.a] = SchemeChar.new(sv.value[idx.to_i])
+        regs[base + instr.a] = SchemeChar.new(sv.char_at(idx.to_i))
       when Op::StrSetUp
         sv = upvalue(frame, instr.a).get
         raise SchemeRuntimeError.new("string-set!: expected string, got #{sv.write_string}") unless sv.is_a?(SchemeStr)

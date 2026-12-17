@@ -30,14 +30,16 @@ module Creme
   record Token, kind : TokKind, text : String, line : Int32, col : Int32, source : String
 
   class Lexer
-    INT_RE      = /\A[+-]?\d+\z/
-    FLOAT_RE    = /\A[+-]?(\d+\.\d*|\.\d+|\d+)([eE][+-]?\d+)?\z/
-    RATIONAL_RE = /\A[+-]?\d+\/\d+\z/
+    # [0-9], not \d: a number is written in ASCII digits ("٣" or "１" is a
+    # symbol), and \d matches every Unicode digit here.
+    INT_RE      = /\A[+-]?[0-9]+\z/
+    FLOAT_RE    = /\A[+-]?([0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)([eE][+-]?[0-9]+)?\z/
+    RATIONAL_RE = /\A[+-]?[0-9]+\/[0-9]+\z/
 
     # A real-number component, reused for both the real and imaginary parts
     # of a complex literal below.
-    REAL_PART = /[+-]?(\d+\.\d*|\.\d+|\d+)([eE][+-]?\d+)?/
-    UREAL     = /(\d+\.\d*|\.\d+|\d+)([eE][+-]?\d+)?/ # unsigned — the sign lives in the separating [+-] instead
+    REAL_PART = /[+-]?([0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)([eE][+-]?[0-9]+)?/
+    UREAL     = /([0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)([eE][+-]?[0-9]+)?/ # unsigned — the sign lives in the separating [+-] instead
 
     # Two shapes: a signed real directly followed by 'i' (2i, -2i, 1.5i —
     # the sign, if any, is already part of REAL_PART here, so there's no
@@ -388,6 +390,14 @@ module Creme
       text = read_atom_text
       raise SchemeParseError.new("numeric literal: expected digits after prefix at #{line}:#{col}") if text.empty?
 
+      # a decimal rational: #e3/4 and #3/4 stay exact, #i3/4 is 0.75
+      if radix == 10 && RATIONAL_RE.matches?(text)
+        return tok(TokKind::RationalLit, text, line, col) unless exactness == 'i'
+        num, den = text.split('/', 2).map { |part| BigInt.new(part) }
+        raise SchemeParseError.new("numeric literal: division by zero at #{line}:#{col}") if den.zero?
+        return tok(TokKind::FloatLit, (num.to_f64 / den.to_f64).to_s, line, col)
+      end
+
       # Magnitude is NOT checked here beyond "does it parse at all" — an
       # integer too large for Int64 falls back to BigInt (still emitted as
       # a plain base-10 IntLit token; Reader/the rest of the pipeline never
@@ -405,10 +415,25 @@ module Creme
       when 'i'
         tok(TokKind::FloatLit, value.to_f64.to_s, line, col)
       when 'e'
-        tok(TokKind::IntLit, value.is_a?(Float64) ? value.to_i64.to_s : value.to_s, line, col)
+        value.is_a?(Float64) ? exact_decimal(text, line, col) : tok(TokKind::IntLit, value.to_s, line, col)
       else
         value.is_a?(Float64) ? tok(TokKind::FloatLit, value.to_s, line, col) : tok(TokKind::IntLit, value.to_s, line, col)
       end
+    end
+
+    # #e of a decimal: the number it spells exactly, 1.5 as 3/2 and 1e2 as 100 (not the float's integer part).
+    private def exact_decimal(text : String, line : Int32, col : Int32) : Token
+      m = /\A([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?\z/.match(text)
+      raise SchemeParseError.new("numeric literal: #e needs a finite decimal, got '#{text}' at #{line}:#{col}") unless m
+      whole, fraction, exponent = m[2], m[3]? || "", (m[4]? || "0").to_i
+      digits = BigInt.new("0" + whole + fraction)
+      scale = fraction.size - exponent
+      num = scale < 0 ? digits * BigInt.new(10) ** -scale : digits
+      den = scale > 0 ? BigInt.new(10) ** scale : BigInt.new(1)
+      g = num.gcd(den)
+      num, den = num // g, den // g
+      sign = m[1] == "-" ? "-" : ""
+      den == 1 ? tok(TokKind::IntLit, "#{sign}#{num}", line, col) : tok(TokKind::RationalLit, "#{sign}#{num}/#{den}", line, col)
     end
 
     # Parses `text` as a BigInt in `radix`, or nil if it's not a valid

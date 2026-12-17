@@ -64,6 +64,12 @@ module Creme
     # module/class-level variable) so reseeding via random-seed! never
     # leaks state across separate Interpreter instances.
     property random_rng : Random = Random.new
+
+    # What (command-line) gives: the program name, then the script's path
+    # and its arguments, as `creme FILE ARG...` gives them. nil: the process's
+    # own (PROGRAM_NAME and ARGV). A host that runs a script with other
+    # arguments of its own (`jaboe run --trusted -- FILE ARG...`) sets it.
+    property command_line : Array(String)? = nil
     # A fixed reference point captured at construction, for (scheme time)'s
     # current-jiffy — an arbitrary monotonic counter, per R7RS, not tied to
     # any particular epoch.

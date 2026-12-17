@@ -109,8 +109,13 @@ module Creme::R7RS::Misc
     end
   end
 
+  # Also reads the file and read errors' records: they are not error-object?
+  # (R7RS keeps file-error?/read-error? apart), but they carry a message and
+  # irritants the same way, and a handler for any error wants to show them.
   private def condition_field(v : SchemeValue, idx : Int32, who : String) : SchemeValue
-    raise SchemeRuntimeError.new("#{who}: expected an error object, got #{v.write_string}") unless v.is_a?(SchemeRecord) && v.type.same?(CONDITION_TYPE)
+    unless v.is_a?(SchemeRecord) && (v.type.same?(CONDITION_TYPE) || v.type.same?(FILE_ERROR_TYPE) || v.type.same?(READ_ERROR_TYPE))
+      raise SchemeRuntimeError.new("#{who}: expected an error object, got #{v.write_string}")
+    end
     v.fields[idx]
   end
 end

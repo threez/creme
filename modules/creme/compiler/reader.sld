@@ -170,11 +170,9 @@
         ((regexp-matches? complex-regexp text) (parse-complex text))
         (else (string->symbol text))))
 
-    ;; Radix (#b/#o/#d/#x) and exactness (#e/#i) prefixes -- lexer-side only,
-    ;; same restriction as lex_prefixed_number: no rational/complex support
-    ;; here, and #e truncates a float source to an exact integer (matching
-    ;; that method's own `value.to_i64` — a real, intentionally-replicated
-    ;; quirk of this Scheme's own reader, not a new one).
+    ;; Radix (#b/#o/#d/#x) and exactness (#e/#i) prefixes, as
+    ;; lex_prefixed_number reads them: #e of a decimal is its exact value
+    ;; (#e1.5 is 3/2, #e0.1 is 1/10), #i of a rational a float.
     (define (parse-prefixed-number str pos)
       (let loop ((p pos) (radix 10) (exactness #f))
         (if (and (< (+ p 1) (string-length str)) (char=? (string-ref str p) #\#))
@@ -195,7 +193,9 @@
             (error "reader: expected digits after numeric prefix" start-pos)
             (let* ((text (car r))
                    (end (cdr r))
-                   (value (if (= radix 10) (string->number text) (string->number text radix))))
+                   (value (cond ((and (eqv? exactness #\e) (= radix 10)) (string->number (string-append "#e" text)))
+                                ((= radix 10) (string->number text))
+                                (else (string->number text radix)))))
               (if (not value)
                   (error "reader: invalid numeric literal" text)
                   (cons (apply-exactness value exactness) end))))))
@@ -203,7 +203,7 @@
     (define (apply-exactness value exactness)
       (cond
         ((eqv? exactness #\i) (inexact value))
-        ((eqv? exactness #\e) (exact (truncate value)))
+        ((eqv? exactness #\e) (exact value))
         (else value)))
 
     ;; ---------------------------------------------------------------------

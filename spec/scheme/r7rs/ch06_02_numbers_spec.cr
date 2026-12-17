@@ -179,3 +179,36 @@ describe "R7RS §6.2.7 Numerical input and output" do
     w(%((string->number "not-a-number"))).should eq("#f")
   end
 end
+
+describe "string->number with digits past ASCII" do
+  it "gives #f, as for any other text that is no number" do
+    w(%((list (string->number "\\x663;") (string->number "12\\x663;") (string->number "\\xff11;\\xff12;") (string->number "\\x663;.5") (string->number "12"))))
+      .should eq("(#f #f #f #f 12)")
+  end
+
+  it "reads such digits as a symbol" do
+    w("(symbol? '٣)").should eq("#t")
+  end
+end
+
+describe "string->number with every numeral the reader takes" do
+  it "reads prefixes, rationals, infinities and complex numbers" do
+    w(%((map string->number '("+inf.0" "-inf.0" "#xff" "#b101" "#e1.5" "#i1/2" "1/2" "-3/6" "1+2i" "#xffffffffffffffffffff"))))
+      .should eq("(+inf.0 -inf.0 255 5 3/2 0.5 1/2 -1/2 1+2i 1208925819614629174706175)")
+    w(%((let ((x (string->number "+nan.0"))) (not (= x x))))).should eq("#t")
+  end
+
+  it "gives #f for text that is not one number" do
+    w(%((map string->number '("1/0" "abc" "1 2" "(1)" "#t" "" "#x" "+" "." "1e400")))).should eq("(#f #f #f #f #f #f #f #f #f #f)")
+  end
+end
+
+describe "exactness prefixes" do
+  it "reads #e of a decimal as the number it spells, and takes rationals" do
+    w("(list #e1.5 #e0.25 #e1e2 #e-2.5e-1 #e.5 #i3/4 #e3/4 #e-6/4 #i1.5)").should eq("(3/2 1/4 100 -1/4 1/2 0.75 3/4 -3/2 1.5)")
+  end
+
+  it "writes negative zero with its sign" do
+    w(%((list -0.0 (number->string -0.0) (- 0.0) (- -0.0) 0.0 (- 0) (- 1/2)))).should eq(%((-0.0 "-0.0" -0.0 0.0 0.0 0 -1/2)))
+  end
+end

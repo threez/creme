@@ -23,7 +23,7 @@ module Creme::R7RS::Arithmetic
   @[Creme::SchemeFn("-", min: 1, max: -1)]
   def sub(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
     if args.size == 1
-      num_sub(SchemeInt.new(0_i64), args[0], "-")
+      num_negate(args[0])
     else
       acc = args[0]
       (1...args.size).each { |i| acc = num_sub(acc, args[i], "-") }

@@ -78,6 +78,12 @@ module Creme::BuiltinHelpers
       ->(x : Float64, y : Float64) { x + y })
   end
 
+  # (- x): a float's sign flipped (0 - 0.0 would give 0.0, not -0.0), else 0 - x.
+  def num_negate(x : SchemeValue) : SchemeValue
+    return SchemeFloat.new(-x.value) if x.is_a?(SchemeFloat)
+    num_sub(SchemeInt.new(0_i64), x, "-")
+  end
+
   def num_sub(a : SchemeValue, b : SchemeValue, who : String) : SchemeValue
     return complex_sub(to_complex(a, who), to_complex(b, who), who) if a.is_a?(SchemeComplex) || b.is_a?(SchemeComplex)
     Creme.num_binop3(a, b, who,

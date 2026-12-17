@@ -135,6 +135,7 @@ module Creme
       elsif v.infinite? == -1
         io << "-inf.0"
       elsif v.abs < 1e15 && v == v.to_i64
+        io << '-' if v.zero? && v.sign_bit < 0 # -0.0: to_i64 drops the sign
         io << v.to_i64 << ".0"
       else
         io << v
@@ -147,9 +148,105 @@ module Creme
     # Crystal String is immutable, so string-set!/string-fill!/string-copy!
     # reassign this property to a newly-built String rather than mutating
     # in place the way SchemeVector's Array-backed value can.
-    property value : String
+    getter value : String
+
+    # The last position char_at/byte_index found in a string past ASCII:
+    # the char index in the high 32 bits, its byte offset in the low 32.
+    # Crystal's String#[](Int) walks from the start each time, so a loop
+    # over such a string was quadratic; from here a step forward or back
+    # costs one character. One Int64, read and written whole, so fibers on
+    # other threads see an old position or a new one, never half of each.
+    @cursor : Int64 = 0_i64
+    # Whether value is valid UTF-8: 0 not known yet, 1 yes, 2 no.
+    @utf8 : Int8 = 0_i8
 
     def initialize(@value : String)
+    end
+
+    def value=(v : String) : String
+      @cursor = 0_i64
+      @utf8 = 0_i8
+      @value = v
+    end
+
+    # Every character one byte (ASCII, or bytes that are no UTF-8, each a
+    # character of its own): char index = byte index. Not String#ascii_only?,
+    # which reads every byte of such a string on each call; String#size
+    # counts once and keeps the count.
+    private def one_byte_chars?(v : String) : Bool
+      v.bytesize == v.size
+    end
+
+    # Whether value is valid UTF-8, checked once per string.
+    def valid_utf8? : Bool
+      @utf8 = @value.valid_encoding? ? 1_i8 : 2_i8 if @utf8 == 0
+      @utf8 == 1
+    end
+
+    # The byte offset of char index idx (0 <= idx <= size).
+    def byte_index(idx : Int32) : Int32
+      v = @value
+      return idx if one_byte_chars?(v)
+      cursor = @cursor
+      c = (cursor >> 32).to_i32
+      b = (cursor & 0xFFFFFFFF_i64).to_i32
+      c, b = 0, 0 if idx < c && idx < c - idx
+      if idx < c && !valid_utf8?
+        c, b = 0, 0 # walking back through bytes that are no UTF-8 may not retrace the forward steps
+      end
+      reader = Char::Reader.new(v, pos: b)
+      while c < idx
+        reader.next_char
+        c += 1
+      end
+      while c > idx
+        reader.previous_char
+        c -= 1
+      end
+      b = reader.pos
+      @cursor = (c.to_i64 << 32) | b.to_i64
+      b
+    end
+
+    # (string-ref s idx) for an index already checked against size.
+    # The char index of a character starting at byte offset `byte`: the
+    # reverse of byte_index, walking from the same cached position (a
+    # regexp's match from a start index lies just past it).
+    def char_index(byte : Int32) : Int32
+      v = @value
+      return byte if one_byte_chars?(v)
+      cursor = @cursor
+      c = (cursor >> 32).to_i32
+      b = (cursor & 0xFFFFFFFF_i64).to_i32
+      c, b = 0, 0 if byte < b && (byte < b - byte || !valid_utf8?)
+      reader = Char::Reader.new(v, pos: b)
+      while reader.pos < byte
+        reader.next_char
+        c += 1
+      end
+      while reader.pos > byte
+        reader.previous_char
+        c -= 1
+      end
+      @cursor = (c.to_i64 << 32) | reader.pos.to_i64
+      c
+    end
+
+    def char_at(idx : Int32) : Char
+      v = @value
+      if one_byte_chars?(v)
+        byte = v.to_unsafe[idx]
+        return byte < 0x80 ? byte.unsafe_chr : Char::REPLACEMENT # a byte that is no UTF-8, as String#char_at reads it
+      end
+      Char::Reader.new(v, pos: byte_index(idx)).current_char
+    end
+
+    # (substring s from to) for indices already checked.
+    def char_slice(from : Int32, to : Int32) : String
+      v = @value
+      return v.byte_slice(from, to - from) if one_byte_chars?(v)
+      start = byte_index(from)
+      v.byte_slice(start, byte_index(to) - start)
     end
 
     def to_display(io : IO) : Nil

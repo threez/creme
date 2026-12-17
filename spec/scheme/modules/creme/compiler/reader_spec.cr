@@ -45,7 +45,7 @@ describe "bootstrap-reader module" do
       "#\\a", "#\\space", "#\\newline", "#\\tab", "#\\x41", "#\\(", "#\\0",
       "#t", "#f", "#true", "#false",
       "'foo", "`(a ,b ,@c)", "(quote (a b))", "''x",
-      "42", "-17", "3.14", "#x1A", "#b101", "#o17", "#e1.5", "#d42",
+      "42", "-17", "3.14", "#x1A", "#b101", "#o17", "#e1.5", "#e0.1", "#e-2.5e-1", "#i3/4", "#e3/4", "#d42",
       "+inf.0", "-inf.0", "+nan.0",
       "sym-bol?", "+", "-", "...", "->foo", "list->vector", "a1b2",
       "|foo bar|", "|with \\| pipe|",
