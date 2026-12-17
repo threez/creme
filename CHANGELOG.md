@@ -15,6 +15,30 @@ both reaching their current shape) — not itemized individually here;
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
+### New libraries
+
+- `(creme google gog)`, `(creme google gmail)` (over gog or Google's REST API), `(creme google chat)`,
+  `(creme google api)`, `(creme github gh)`, `(creme atlassian jira)`, `(creme oauth2)` (authorization code
+  flow with PKCE), `(creme macos)` (osascript dialogs and notifications).
+
+### Added
+
+- `(creme time)`: exact instants in microseconds (`iso->us`, `us->iso`, zones) and calendar dates as day numbers.
+- `(creme cli)`: required/repeatable flags, `nargs`, choices, global flags, argparse-style errors with
+  "did you mean", `parse-cli-or-exit`, `parse-command-or-exit`, `cli-fail`.
+- `(creme html)`: `html->text`, `text->html`. `(creme mail)`: `strip-quoted-reply`, `automated-mail-signs`.
+  `(creme mime)`: `alternative-message` with any number of parts.
+- `(creme command)`: `'input`, `'output`, `'max-bytes`, `'check`. `(creme file)`: `copy-tree`, `delete-tree`.
+  `(creme tempfile)`: temp directories. Smaller exports in `extra`, `string`, `regex`, `path`, `uri`, `json-file`.
+
+### Fixed
+
+- `string-ref`/`substring` on non-ASCII strings are linear now; `regexp-match-positions` with a start index too.
+- `#e1.5`, `string->number` for other numerals, `-0.0`, integers past Int64 in `json->data`.
+- `list-sort` is a natural merge sort; `process-spawn` closes its file copies.
+
 ## [0.2.0] - 2026-12-16
 
 ### Embedding
