@@ -24,6 +24,7 @@
 
 #if CREME_WITH_STRING
 
+#include <ctype.h>
 #include <gc.h>
 #include <limits.h>
 #include <math.h>
@@ -228,11 +229,37 @@ static Value bi_string_suffix_p(VM *vm, Value *args, int nargs) {
   return v_bool(hlen >= nlen && memcmp(hay + (hlen - nlen), needle, (size_t)nlen) == 0);
 }
 
+/* (string-index-of s needle [start]): the first occurrence at or after start. */
 static Value bi_string_index_of(VM *vm, Value *args, int nargs) {
   (void)vm;
   if (nargs < 2 || args[0].tag != T_STR || args[1].tag != T_STR) creme_abort("string-index-of: expected two strings");
-  int idx = find_substring(args[0], args[1]);
-  return idx >= 0 ? v_int(idx) : v_bool(0);
+  int64_t start = nargs > 2 ? creme_arg_int(args, nargs, 2, "string-index-of") : 0;
+  if (start < 0 || start > args[0].aux) creme_abort("string-index-of: start out of range");
+  int hlen = args[0].aux, nlen = args[1].aux;
+  for (int i = (int)start; i <= hlen - nlen; i++) {
+    if (nlen == 0 || memcmp(args[0].as.chars + i, args[1].as.chars, (size_t)nlen) == 0) return v_int(i);
+  }
+  return v_bool(0);
+}
+
+/* (string-normalize-spaces s): the words of s joined by single spaces (ASCII
+ * whitespace, as char-whitespace? here). */
+static Value bi_string_normalize_spaces(VM *vm, Value *args, int nargs) {
+  (void)vm;
+  int len;
+  const char *s = creme_arg_bytes(args, nargs, 0, "string-normalize-spaces", &len);
+  sds buf = sdsMakeRoomFor(sdsempty(), (size_t)len);
+  int i = 0;
+  while (i < len) {
+    while (i < len && isspace((unsigned char)s[i])) i++;
+    int start = i;
+    while (i < len && !isspace((unsigned char)s[i])) i++;
+    if (i > start) {
+      if (sdslen(buf) > 0) buf = sdscatlen(buf, " ", 1);
+      buf = sdscatlen(buf, s + start, (size_t)(i - start));
+    }
+  }
+  return sds_to_value(buf);
 }
 
 static Value bi_string_repeat(VM *vm, Value *args, int nargs) {
@@ -416,6 +443,7 @@ void creme_register_string_builtins(VM *vm) {
   creme_register_builtin(vm, "string-prefix?", bi_string_prefix_p);
   creme_register_builtin(vm, "string-suffix?", bi_string_suffix_p);
   creme_register_builtin(vm, "string-index-of", bi_string_index_of);
+  creme_register_builtin(vm, "string-normalize-spaces", bi_string_normalize_spaces);
   creme_register_builtin(vm, "string-repeat", bi_string_repeat);
   creme_register_builtin(vm, "string-pad", bi_string_pad);
   creme_register_builtin(vm, "string-pad-right", bi_string_pad_right);

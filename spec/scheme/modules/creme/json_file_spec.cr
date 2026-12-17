@@ -32,3 +32,34 @@ describe "(creme json-file)" do
     end
   end
 end
+
+private def wj(src : String) : String
+  interp = Creme::Interpreter.new(library_search_path: ["./modules"])
+  Creme.run_source(interp, "(import (scheme base) (creme data) (creme json-file) (creme file) (creme tempfile)) #{src}").write_string
+end
+
+describe "(creme json-file) exact reading and compact writing" do
+  it "keeps null, {} and [] apart with 'exact, and writes one line with 'compact" do
+    wj(<<-SCM).should eq(%((#f #f "{\\"a\\":null,\\"b\\":{},\\"c\\":[]}\\n" dflt)))
+      (call-with-temp-directory "jf"
+        (lambda (d)
+          (let ((p (string-append d "/s.json")))
+            (file-write p "{\\"a\\": null, \\"b\\": {}, \\"c\\": []}")
+            (let ((plain (json-file-read p)) (exact (json-file-read p 'exact)))
+              (json-file-write! p exact 'compact)
+              (list (ref plain 'a) (eq? (ref exact 'a) (ref exact 'b)) (file-read p)
+                    (json-file-read (string-append d "/none") 'exact 'dflt))))))
+      SCM
+  end
+end
+
+describe "(creme json-file) with a bare file name" do
+  it "writes into the working directory" do
+    name = "creme-json-file-#{Random.rand(1_000_000)}.json"
+    begin
+      w(%((json-file-write! "#{name}" '((a . 1))) (ref (json-file-read "#{name}") 'a))).should eq("1")
+    ensure
+      File.delete(name) if File.exists?(name)
+    end
+  end
+end

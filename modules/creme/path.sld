@@ -56,8 +56,8 @@
 
 (define-library (creme path)
   (export path rel-path path-build path-segment->string
-          dirname path-join)
-  (import (scheme base) (creme string) (creme format))
+          dirname path-join expand-user)
+  (import (scheme base) (scheme process-context) (creme string) (creme format))
   (begin
     ;; Plain 2-string filesystem-path helpers (distinct from (creme pathname)'s
     ;; POSIX/record-based decomposition): `dirname` returns everything up to the
@@ -74,6 +74,18 @@
 
     (define (path-join dir name)
       (if (string=? dir "") name (string-append dir "/" name)))
+
+    ;; (expand-user path) -> path with a leading "~" or "~/" replaced by
+    ;; $HOME (the shell's tilde). Anything else, "~user/..." included, and
+    ;; any path when HOME is not set, is returned as it is.
+    (define (expand-user path)
+      (let ((home (get-environment-variable "HOME")))
+        (cond ((or (not home) (string=? home "")) path)
+              ((string=? path "~") home)
+              ((string-prefix? path "~/")
+               (string-append (if (string-suffix? home "/") (substring home 0 (- (string-length home) 1)) home)
+                              (substring path 1 (string-length path))))
+              (else path))))
 
     ;; (path-segment->string seg) -> seg stringified: a symbol via
     ;; symbol->string, a string as-is, a number via number->string. Only

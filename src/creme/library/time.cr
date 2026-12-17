@@ -3,5 +3,6 @@
 # program, with every library it imports.
 require "../core"
 require "../modules/creme/time"
+require "./scheme/base"
 
 Creme::Embedded.add "creme/time.sld", {{ read_file("#{__DIR__}/../../../modules/creme/time.sld") }}

@@ -3,10 +3,12 @@
 # program, with every library it imports.
 require "../core"
 require "./data"
+require "./extra"
 require "./file"
 require "./process"
 require "./scheme/base"
 require "./scheme/cxr"
+require "./string"
 require "./tempfile"
 require "./time"
 

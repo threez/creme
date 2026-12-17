@@ -2,6 +2,7 @@
 # do not edit. `require "creme/library/tempfile"` compiles it into a
 # program, with every library it imports.
 require "../core"
+require "../modules/creme/file"
 require "./env"
 require "./file"
 require "./random"

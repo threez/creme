@@ -26,6 +26,10 @@ describe "regex module" do
     w(%((regexp-match-positions (regexp "b") "abab" 2))).should eq(%(((3 . 4))))
     w(%((regexp-match-positions (regexp "z") "abc"))).should eq("#f")
     w(%((regexp-match-positions (regexp "(?m)^b") "a\nb"))).should eq(%(((2 . 3))))
+    w(<<-SCM).should eq(%((((4 . 5) (3 . 4)) ((2 . 3)) ((2 . 2)) #f)))
+      (list (regexp-match-positions (regexp "(?<=(ö))ü") "äöüöü" 3) (regexp-match-positions (regexp "ü") "äöüöü" 1)
+            (regexp-match-positions (regexp "$") "äö" 2) (regexp-match-positions (regexp "ü") "äöüöü" 5))
+      SCM
   end
 
   it "steps through a long string from match to match without checking its UTF-8 again each time" do
@@ -39,6 +43,21 @@ describe "regex module" do
       (let loop ((i 0) (n 0))
         (let ((m (regexp-match-positions rx s i)))
           (if m (loop (+ (cdar m) 5) (+ n 1)) n)))
+      SCM
+    (Time.instant - started).should be < 5.seconds
+  end
+
+  it "steps through a long string past ASCII from match to match in time linear in its length" do
+    started = Time.instant
+    w(<<-SCM).should eq("(40000 319992)")
+      (import (scheme base))
+      (define s (let ((p (open-output-string)))
+                  (let loop ((i 0)) (when (< i 40000) (write-string "<b>tëxt " p) (loop (+ i 1))))
+                  (get-output-string p)))
+      (define rx (regexp "<[a-z]+>"))
+      (let loop ((i 0) (n 0) (last 0))
+        (let ((m (regexp-match-positions rx s i)))
+          (if m (loop (cdar m) (+ n 1) (caar m)) (list n last))))
       SCM
     (Time.instant - started).should be < 5.seconds
   end
@@ -76,5 +95,18 @@ describe "regex module" do
       (guard (e ((error-object? e) (error-object-message e)))
         (regexp-matches? (regexp "^(a|aa)+$") (string-append (make-string 5000 #\a) "b")))
       SCM
+  end
+end
+
+private def wr(src : String) : String
+  interp = Creme::Interpreter.new(library_search_path: ["./modules"])
+  Creme.run_source(interp, "(import (scheme base) (creme regex)) #{src}").write_string
+end
+
+describe "(creme regex) regexp-quote" do
+  it "makes a pattern that matches the text literally" do
+    wr(%((regexp-matches? (regexp (string-append "^" (regexp-quote "a.b*c(d)[e]{2}?$^|\\\\x") "$")) "a.b*c(d)[e]{2}?$^|\\\\x"))).should eq("#t")
+    wr(%((regexp-matches? (regexp (regexp-quote "a.c")) "abc"))).should eq("#f")
+    wr(%((regexp-matches? (regexp (string-append "(?x)" (regexp-quote "a b"))) "a b"))).should eq("#t")
   end
 end

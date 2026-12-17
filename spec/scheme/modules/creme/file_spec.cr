@@ -142,3 +142,53 @@ describe "delete-directory and file-regular?" do
     end
   end
 end
+
+private def wf(src : String) : String
+  interp = Creme::Interpreter.new(library_search_path: ["./modules"])
+  Creme.run_source(interp, "(import (scheme base) (scheme write) (creme file) (creme tempfile)) #{src}").write_string
+end
+
+describe "(creme file) directories and trees" do
+  it "tells directories, copies files and trees, deletes trees" do
+    wf(<<-SCM).should eq(%((#t #f #f "one" "two" #f #t)))
+      (call-with-temp-directory "ft"
+        (lambda (d)
+          (let ((a (string-append d "/a")) (b (string-append d "/b")))
+            (create-directory (string-append a "/sub/deep"))
+            (file-write (string-append a "/f.txt") "one")
+            (file-write (string-append a "/sub/deep/g.txt") "two")
+            (copy-file (string-append a "/f.txt") (string-append d "/copy.txt"))
+            (copy-tree a b)
+            (let ((seen (list (file-directory? a) (file-directory? (string-append a "/f.txt"))
+                              (file-directory? (string-append d "/none"))
+                              (file-read (string-append d "/copy.txt")) (file-read (string-append b "/sub/deep/g.txt")))))
+              (delete-tree a)
+              (append seen (list (file-exists? a) (file-exists? b)))))))
+      SCM
+  end
+
+  it "removes the temporary directory afterwards, also when proc raises" do
+    wf(<<-SCM).should eq("(#t #f)")
+      (let ((kept #f))
+        (guard (e (#t (list (string? kept) (file-exists? kept))))
+          (call-with-temp-directory "ft"
+            (lambda (d) (set! kept d) (file-write (string-append d "/x") "x") (raise 'boom)))))
+      SCM
+  end
+
+  it "makes a new directory each time, mode 700, in the parent given" do
+    wf(<<-SCM).should eq("(#f #t #t)")
+      (call-with-temp-directory "ft"
+        (lambda (d)
+          (let ((x (make-temp-directory "p" d)) (y (make-temp-directory "p" d)))
+            (list (equal? x y) (file-directory? x)
+                  (string=? (substring x 0 (+ (string-length d) 3)) (string-append d "/p-"))))))
+      SCM
+  end
+
+  it "refuses to delete / or the empty path, and is fine with nothing there" do
+    expect_raises(Creme::SchemeError, /refusing/) { wf(%((delete-tree "/"))) }
+    expect_raises(Creme::SchemeError, /refusing/) { wf(%((delete-tree ""))) }
+    wf(%((delete-tree "/nonexistent/creme-delete-tree-test") 'ok)).should eq("ok")
+  end
+end

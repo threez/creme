@@ -112,7 +112,7 @@
           imap-error? imap-error-kind imap-error-message
           imap-utf7-encode imap-utf7-decode imap-mailbox imap-quote imap-astring imap-internal-date
           imap-list-entries imap-special-use)
-  (import (scheme base) (scheme char) (scheme cxr)
+  (import (scheme base) (only (creme extra) option-ref) (scheme char) (scheme cxr)
           (creme string) (creme regex) (creme extra) (creme time) (creme socket) (creme bytes))
   (begin
     ;; ------------------------------------------------------------------ errors
@@ -129,11 +129,6 @@
     (define (with-socket thunk)
       (guard (e ((socket-error? e) (imap-raise (socket-error-kind e) (error-object-message e))))
         (thunk)))
-
-    (define (option opts key default)
-      (cond ((or (null? opts) (null? (cdr opts))) default)
-            ((eq? (car opts) key) (cadr opts))
-            (else (option (cddr opts) key default))))
 
     ;; ------------------------------------------------------------------ bytes
 
@@ -233,7 +228,7 @@
 
     (define (imap-command s text . opts)
       (let ((tag (next-tag! s))
-            (literal (option opts 'literal #f)))
+            (literal (option-ref opts 'literal #f)))
         (if literal
             (let ((data (text->bytes literal)))
               (send s (string-append tag " " text " {" (number->string (bytevector-length data)) "}\r\n"))
@@ -313,10 +308,10 @@
     ;; ------------------------------------------------------------------ connecting
 
     (define (imap-connect host port . opts)
-      (let* ((starttls (option opts 'starttls #f))
-             (tls (and (option opts 'tls #t) (not starttls)))
-             (timeout (option opts 'timeout 30))
-             (ca-file (option opts 'ca-file #f))
+      (let* ((starttls (option-ref opts 'starttls #f))
+             (tls (and (option-ref opts 'tls #t) (not starttls)))
+             (timeout (option-ref opts 'timeout 30))
+             (ca-file (option-ref opts 'ca-file #f))
              (sock (with-socket (lambda () (socket-connect host port 'tls tls 'timeout timeout 'ca-file ca-file))))
              (s (make-session sock timeout 0 #f #f #f #f #f)))
         (guard (e (#t (socket-close! sock) (raise e)))
@@ -363,7 +358,7 @@
     ;; ------------------------------------------------------------------ commands
 
     (define (imap-select s mailbox . opts)
-      (imap-command s (string-append (if (option opts 'read-only #f) "EXAMINE " "SELECT ") (imap-mailbox mailbox))))
+      (imap-command s (string-append (if (option-ref opts 'read-only #f) "EXAMINE " "SELECT ") (imap-mailbox mailbox))))
 
     (define month-abbrevs '#("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"))
 
@@ -435,7 +430,7 @@
                (imap-untagged (read-result s tag))))))
 
     (define (imap-idle s seconds . opts)
-      (let ((until (option opts 'until new-mail?))
+      (let ((until (option-ref opts 'until new-mail?))
             (go (imap-idle-start s)))
         (if (vector? go)
             (values 'refused go)

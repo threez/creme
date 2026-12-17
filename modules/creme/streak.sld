@@ -23,14 +23,9 @@
 ;; ===========================================================================
 
 (define-library (creme streak)
-  (import (scheme base) (scheme cxr) (creme time) (creme data))
+  (import (scheme base) (only (creme extra) option-ref) (scheme cxr) (creme time) (creme data))
   (export streak-update)
   (begin
-    (define (option opts key default)
-      (cond ((or (null? opts) (null? (cdr opts))) default)
-            ((eq? (car opts) key) (cadr opts))
-            (else (option (cddr opts) key default))))
-
     (define (timestamp t)
       (time->string t "%Y-%m-%dT%H:%M+00:00"))
 
@@ -43,10 +38,10 @@
       (if (or (null? xs) (= n 0)) '() (cons (car xs) (first-n (cdr xs) (- n 1)))))
 
     (define (streak-update state results . opts)
-      (let ((after (option opts 'after 3))
-            (every (option opts 'every 10800))
-            (urgent? (option opts 'urgent? (lambda (errors) #f)))
-            (now (option opts 'now (current-time))))
+      (let ((after (option-ref opts 'after 3))
+            (every (option-ref opts 'every 10800))
+            (urgent? (option-ref opts 'urgent? (lambda (errors) #f)))
+            (now (option-ref opts 'now (current-time))))
         (let loop ((rs results) (state (or state '())) (reports '()))
           (if (null? rs)
               (values state (reverse reports))

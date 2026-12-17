@@ -46,7 +46,7 @@
 (define-library (creme smtp)
   (export smtp-connect smtp-extensions smtp-login smtp-send smtp-quit
           smtp-error? smtp-error-kind smtp-error-message smtp-error-code smtp-error-refused)
-  (import (scheme base) (scheme char) (scheme cxr)
+  (import (scheme base) (only (creme extra) option-ref) (scheme char) (scheme cxr)
           (creme string) (creme regex) (creme extra) (creme socket) (creme digest))
   (begin
     (define-record-type <smtp-error>
@@ -63,11 +63,6 @@
     (define (with-socket thunk)
       (guard (e ((socket-error? e) (smtp-raise (socket-error-kind e) #f (error-object-message e))))
         (thunk)))
-
-    (define (option opts key default)
-      (cond ((or (null? opts) (null? (cdr opts))) default)
-            ((eq? (car opts) key) (cadr opts))
-            (else (option (cddr opts) key default))))
 
     (define-record-type <smtp-session>
       (make-session socket extensions helo)
@@ -122,12 +117,12 @@
     (define (extension s name) (assoc name (smtp-extensions s)))
 
     (define (smtp-connect host port . opts)
-      (let* ((tls-opt (option opts 'tls (= port 465)))
+      (let* ((tls-opt (option-ref opts 'tls (= port 465)))
              (implicit (eq? tls-opt #t))
-             (timeout (option opts 'timeout 60))
-             (ca-file (option opts 'ca-file #f))
+             (timeout (option-ref opts 'timeout 60))
+             (ca-file (option-ref opts 'ca-file #f))
              (sock (with-socket (lambda () (socket-connect host port 'tls implicit 'timeout timeout 'ca-file ca-file))))
-             (s (make-session sock '() (option opts 'helo "localhost"))))
+             (s (make-session sock '() (option-ref opts 'helo "localhost"))))
         (guard (e (#t (socket-close! sock) (raise e)))
           (let ((greeting (read-reply s)))
             (unless (= (code-of greeting) 220) (smtp-raise 'refused (code-of greeting) (text-of greeting))))

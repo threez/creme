@@ -3,6 +3,7 @@
 # program, with every library it imports.
 require "../core"
 require "./data"
+require "./extra"
 require "./process"
 require "./scheme/base"
 require "./string"

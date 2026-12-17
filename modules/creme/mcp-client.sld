@@ -31,7 +31,7 @@
 ;; ===========================================================================
 
 (define-library (creme mcp-client)
-  (import (scheme base) (creme data) (creme process) (creme time) (creme string))
+  (import (scheme base) (only (creme extra) option-ref) (creme data) (creme process) (creme time) (creme string))
   (export mcp-connect mcp-request mcp-tools mcp-call mcp-close mcp-error?)
   (begin
     (define-record-type <mcp-client>
@@ -40,11 +40,6 @@
       (pid client-pid)
       (timeout client-timeout)
       (next-id client-next-id set-client-next-id!))
-
-    (define (option opts key default)
-      (cond ((or (null? opts) (null? (cdr opts))) default)
-            ((eq? (car opts) key) (cadr opts))
-            (else (option (cddr opts) key default))))
 
     (define (mcp-error message) (error message 'mcp-error))
     (define (mcp-error? e)
@@ -89,11 +84,11 @@
       (let* ((pid (guard (e ((error-object? e)
                              (mcp-error (string-append "MCP server not found: " command))))
                     (process-spawn command args 'stdin 'keep-open 'stdout 'pipe 'stderr "/dev/null"
-                                   'env (option opts 'env '()))))
-             (client (make-client pid (option opts 'timeout 120) 0)))
+                                   'env (option-ref opts 'env '()))))
+             (client (make-client pid (option-ref opts 'timeout 120) 0)))
         (mcp-request client "initialize"
                      (list (cons 'protocolVersion "2024-11-05") (cons 'capabilities json-empty-object)
-                           (cons 'clientInfo (list (cons 'name (option opts 'client-name "creme"))
+                           (cons 'clientInfo (list (cons 'name (option-ref opts 'client-name "creme"))
                                                    (cons 'version "0.1")))))
         (send client (list (cons 'jsonrpc "2.0") (cons 'method "notifications/initialized")))
         client))

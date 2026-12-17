@@ -49,3 +49,60 @@ describe "(creme command)" do
     expect_raises(Creme::SchemeError, /process-spawn/) { w(%((command-run "/nonexistent/creme-x" '()))) }
   end
 end
+
+private def wc(src : String) : String
+  interp = Creme::Interpreter.new(library_search_path: ["./modules"])
+  Creme.run_source(interp, "(import (scheme base) (creme data) (creme command) (creme file) (creme tempfile)) #{src}").write_string
+end
+
+describe "(creme command) stdin, output files, byte caps and checks" do
+  it "feeds 'input to stdin, as a string or a bytevector" do
+    wc(%((ref (command-run "cat" '() 'input "héllo\nworld") 'stdout))).should eq(%("héllo\\nworld"))
+    wc(%((ref (command-run "wc" '("-c") 'input (bytevector 1 2 3 4)) 'stdout))).should match(/^"\s*4\\n"$/)
+    wc(%((ref (command-run "cat" '()) 'stdout))).should eq(%(""))
+  end
+
+  it "writes stdout to the 'output file instead of the result" do
+    wc(<<-SCM).should eq(%(("" "abc")))
+      (call-with-temp-directory "cmd"
+        (lambda (d)
+          (let* ((p (string-append d "/out.txt")) (r (command-run "printf" '("abc") 'output p)))
+            (list (ref r 'stdout) (file-read p)))))
+      SCM
+  end
+
+  it "stops a command whose stdout passes 'max-bytes" do
+    wc(<<-SCM).should eq(%((#t #f "" #f)))
+      (let ((r (command-run "yes" '() 'max-bytes 10000 'timeout 20)))
+        (list (ref r 'too-large) (ref r 'timed-out) (ref r 'stdout) (command-ok? r)))
+      SCM
+    wc(<<-SCM).should eq(%((#f "abc" #t)))
+      (let ((r (command-run "printf" '("abc") 'max-bytes 10)))
+        (list (ref r 'too-large) (ref r 'stdout) (command-ok? r)))
+      SCM
+  end
+
+  it "raises a command failure with 'check, with the end of stderr" do
+    wc(<<-SCM).should eq(%(("sh: exit 3: bad thing" 3)))
+      (guard (e ((command-failure? e) (list (error-object-message e) (ref (command-failure-result e) 'exit))))
+        (command-run "sh" '("-c" "echo out; echo bad thing >&2; exit 3") 'check #t))
+      SCM
+    wc(<<-SCM).should eq(%("sh: exit 1: only stdout"))
+      (guard (e ((command-failure? e) (error-object-message e)))
+        (command-run "sh" '("-c" "echo only stdout; exit 1") 'check #t))
+      SCM
+    wc(<<-SCM).should eq(%("sleep: timed out"))
+      (guard (e ((command-failure? e) (error-object-message e)))
+        (command-run "sleep" '("5") 'timeout 0.3 'check #t))
+      SCM
+    wc(%((ref (command-run "true" '() 'check #t) 'exit))).should eq("0")
+  end
+
+  it "checks every command of command-run-all only once all have ended" do
+    wc(<<-SCM).should eq(%("false: exit 1"))
+      (guard (e ((command-failure? e) (error-object-message e)))
+        (command-run-all (list (list "false" '() 'check #t)
+                               (list "sh" '("-c" "sleep 0.2; echo done") 'check #t))))
+      SCM
+  end
+end

@@ -57,3 +57,15 @@ describe "path module" do
       SCHEME
   end
 end
+
+private def wp(src : String) : String
+  interp = Creme::Interpreter.new(library_search_path: ["./modules"])
+  Creme.run_source(interp, "(import (creme path)) #{src}").write_string
+end
+
+describe "(creme path) expand-user" do
+  it "replaces a leading ~ with HOME and leaves the rest" do
+    home = ENV["HOME"]
+    wp(%((list (expand-user "~") (expand-user "~/x/y") (expand-user "~bob/x") (expand-user "/a/~")))).should eq(%(("#{home}" "#{home}/x/y" "~bob/x" "/a/~")))
+  end
+end

@@ -22,6 +22,18 @@ module Creme::Builtins::StringLibrary
     SchemeStr.new(string_ext_arg(args[0], "string-trim").strip)
   end
 
+  # (string-trim-left s) / (string-trim-right s): s without whitespace at its
+  # start / its end (string-trim's whitespace: Crystal's Char#whitespace?).
+  @[Creme::SchemeFn("string-trim-left", min: 1, max: 1)]
+  def string_trim_left(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    SchemeStr.new(string_ext_arg(args[0], "string-trim-left").lstrip)
+  end
+
+  @[Creme::SchemeFn("string-trim-right", min: 1, max: 1)]
+  def string_trim_right(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    SchemeStr.new(string_ext_arg(args[0], "string-trim-right").rstrip)
+  end
+
   @[Creme::SchemeFn("string-reverse", min: 1, max: 1)]
   def string_reverse(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
     SchemeStr.new(string_ext_arg(args[0], "string-reverse").reverse)
@@ -89,12 +101,28 @@ module Creme::Builtins::StringLibrary
     SchemeBool.of(string_ext_arg(args[0], "string-suffix?").ends_with?(string_ext_arg(args[1], "string-suffix?")))
   end
 
-  @[Creme::SchemeFn("string-index-of", min: 2, max: 2)]
+  # (string-index-of s needle [start]): the index of needle's first occurrence
+  # at or after start, else #f. It searches bytes from the string's cached
+  # position, so a scan that calls it again from where the last match ended
+  # costs the distance travelled, not the string's length.
+  @[Creme::SchemeFn("string-index-of", min: 2, max: 3)]
   def string_index_of(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
     s = string_ext_arg(args[0], "string-index-of")
     needle = string_ext_arg(args[1], "string-index-of")
-    idx = s.index(needle)
-    idx ? SchemeInt.new(idx.to_i64).as(SchemeValue) : FALSE.as(SchemeValue)
+    str = args[0].as(SchemeStr)
+    start = args.size > 2 ? int_arg(args[2], "string-index-of") : 0_i64
+    if start < 0 || start > s.size
+      raise SchemeRuntimeError.new("string-index-of: start #{start} out of range for a string of length #{s.size}")
+    end
+    found = s.byte_index(needle, str.byte_index(start.to_i32))
+    found ? SchemeInt.new(str.char_index(found).to_i64).as(SchemeValue) : FALSE.as(SchemeValue)
+  end
+
+  # (string-normalize-spaces s): the words of s (runs of characters that are
+  # not char-whitespace?) joined by single spaces, none at either end.
+  @[Creme::SchemeFn("string-normalize-spaces", min: 1, max: 1)]
+  def string_normalize_spaces(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    SchemeStr.new(string_ext_arg(args[0], "string-normalize-spaces").split.join(' '))
   end
 
   @[Creme::SchemeFn("string-repeat", min: 2, max: 2)]
@@ -124,6 +152,49 @@ module Creme::Builtins::StringLibrary
     raise SchemeRuntimeError.new("string-pad-right: expected integer, got #{len.write_string}") unless len.is_a?(SchemeInt)
     raise SchemeRuntimeError.new("string-pad-right: pad string must be exactly 1 char") unless pad.size == 1
     SchemeStr.new(s.ljust(len.value.to_i, pad[0]))
+  end
+
+  # (string-take s n) -> a new string of s's first n characters, all of s when it is shorter.
+  @[Creme::SchemeFn("string-take", min: 2, max: 2)]
+  def string_take(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    s = string_ext_arg(args[0], "string-take")
+    SchemeStr.new(s[0, take_count(args[1], "string-take")])
+  end
+
+  # (string-take-right s n) -> a new string of s's last n characters, all of s when it is shorter.
+  @[Creme::SchemeFn("string-take-right", min: 2, max: 2)]
+  def string_take_right(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    s = string_ext_arg(args[0], "string-take-right")
+    n = take_count(args[1], "string-take-right")
+    SchemeStr.new(n >= s.size ? s : s[s.size - n, n])
+  end
+
+  # (string-lines s) -> s's lines, without their line breaks: "\r\n", "\n" and "\r" each end a line. A break at
+  # the end starts no further line, so "a\n" gives ("a"), "a\n\n" gives ("a" ""), and "" gives ().
+  @[Creme::SchemeFn("string-lines", min: 1, max: 1)]
+  def string_lines(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    s = string_ext_arg(args[0], "string-lines")
+    bytes = s.to_slice
+    lines = [] of SchemeValue
+    start = 0
+    i = 0
+    while i < bytes.size
+      b = bytes[i]
+      if b == 10_u8 || b == 13_u8
+        lines << SchemeStr.new(s.byte_slice(start, i - start))
+        i += 1 if b == 13_u8 && i + 1 < bytes.size && bytes[i + 1] == 10_u8
+        start = i + 1
+      end
+      i += 1
+    end
+    lines << SchemeStr.new(s.byte_slice(start)) if start < bytes.size
+    Creme.a_to_list(lines)
+  end
+
+  private def take_count(v : SchemeValue, who : String) : Int32
+    raise SchemeRuntimeError.new("#{who}: expected integer, got #{v.write_string}") unless v.is_a?(SchemeInt)
+    raise SchemeRuntimeError.new("#{who}: count must be non-negative") if v.value < 0
+    v.value.clamp(0_i64, Int32::MAX.to_i64).to_i32
   end
 end
 

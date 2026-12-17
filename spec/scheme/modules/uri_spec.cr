@@ -114,3 +114,26 @@ describe "uri module" do
     end
   end
 end
+
+private def wu(src : String) : String
+  interp = Creme::Interpreter.new(library_search_path: ["./modules"])
+  Creme.run_source(interp, "(import (creme uri)) #{src}").write_string
+end
+
+describe "(creme uri) uri-percent-encode" do
+  it "keeps RFC 3986's unreserved characters and the safe ones" do
+    wu(%((uri-percent-encode "a b~c/d?é"))).should eq(%("a%20b~c%2Fd%3F%C3%A9"))
+    wu(%((uri-percent-encode "a/b c" "/"))).should eq(%("a/b%20c"))
+    wu(%((uri-percent-encode "é" "é"))).should eq(%("%C3%A9"))
+  end
+end
+
+describe "(creme uri) uri-encode-www-form 'rfc3986" do
+  it "keeps RFC 3986's unreserved characters and writes a space as +" do
+    interp = Creme::Interpreter.new(library_search_path: ["./modules"])
+    Creme.run_source(interp, %((import (creme uri)) (uri-encode-www-form '((jql . "project = OPS AND text ~ \\"a/b\\"") (startAt . 50) ("ü" . "*")) 'rfc3986)))
+      .as(Creme::SchemeStr).value.should eq("jql=project+%3D+OPS+AND+text+~+%22a%2Fb%22&startAt=50&%C3%BC=%2A")
+    Creme.run_source(interp, %((uri-encode-www-form '(("a b" . "~")))))
+      .as(Creme::SchemeStr).value.should eq("a+b=%7E")
+  end
+end

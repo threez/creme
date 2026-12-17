@@ -33,7 +33,19 @@
 ;;                                  Ruby's Tempfile.create block form.
 ;;                                  Returns proc's own return value.
 ;;
-;; Limitation: the random suffix is the ONLY collision guard -- unlike
+;;   (make-temp-directory [prefix [parent]])
+;;                               -> the path of a new, empty directory
+;;                                  "<prefix>-<random hex>" (mode 700) in
+;;                                  parent (default TMPDIR, else /tmp),
+;;                                  made with mkdir(2): never one that
+;;                                  another program was handed too
+;;   (call-with-temp-directory prefix proc)
+;;                               -> (proc dir) with such a directory,
+;;                                  which is removed afterwards with all
+;;                                  it holds (delete-tree), even if proc
+;;                                  raises. Returns proc's value.
+;;
+;; Limitation (tempfiles): the random suffix is the ONLY collision guard -- unlike
 ;; Ruby's Tempfile, there's no retry loop that notices an unlikely name
 ;; collision and picks a new name; a caller worried about that (e.g.
 ;; many thousands of tempfiles per process) should pass its own more
@@ -46,8 +58,10 @@
 
 (define-library (creme tempfile)
   (export make-tempfile tempfile? tempfile-path tempfile-port
-          tempfile-close! tempfile-unlink! call-with-tempfile)
-  (import (scheme base) (creme env) (creme random) (creme file))
+          tempfile-close! tempfile-unlink! call-with-tempfile
+          make-temp-directory call-with-temp-directory)
+  (import (scheme base) (creme env) (creme random) (creme file)
+          (only (creme builtin file) make-temp-directory))
   (begin
     (define-record-type <tempfile>
       (make-tempfile-record path port)
@@ -75,4 +89,11 @@
         (dynamic-wind
          (lambda () #f)
          (lambda () (proc t))
-         (lambda () (tempfile-close! t) (tempfile-unlink! t)))))))
+         (lambda () (tempfile-close! t) (tempfile-unlink! t)))))
+
+    (define (call-with-temp-directory prefix proc)
+      (let ((dir (make-temp-directory prefix)))
+        (dynamic-wind
+         (lambda () #f)
+         (lambda () (proc dir))
+         (lambda () (delete-tree dir)))))))

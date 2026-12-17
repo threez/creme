@@ -18,16 +18,20 @@
 ;; explicitly, same as any other file-based library.
 ;;
 ;; SRFI-1-style list procedures (filter/reduce/fold*/any/every/count/
-;; iota/partition/cons*/append-map/filter-map/last-pair/delete/delete!),
+;; iota/partition/cons*/append-map/filter-map/last-pair/last/delete/
+;; delete!/take/drop/take-right/delete-duplicates), the option lookup every
+;; creme library with trailing 'key value options shares (option-ref),
 ;; interpreter-agnostic printing helpers (print/println), and legacy
 ;; R5RS numeric-tower aliases (exact->inexact/inexact->exact, both exact
 ;; synonyms for R7RS's own inexact/exact) plus float?.
 ;;
 ;; Does NOT include caddr/cdddr/cadddr/first/second/third/rest/add1/
-;; sub1/1+/identity/range/last — those are PRELUDE conveniences defined
+;; sub1/1+/identity/range — those are PRELUDE conveniences defined
 ;; directly in @base_env (see interpreter/prelude.cr) rather than
 ;; exported through any library; caddr/cdddr/cadddr are also real
-;; (scheme cxr) exports for scripts that want them portably.
+;; (scheme cxr) exports for scripts that want them portably. The prelude's
+;; `last` is exported here too (SRFI-1), because a program that has an
+;; (import ...) does not see the prelude.
 ;;
 ;; Deliberately excludes macro?/gensym: both are genuine interpreter-level
 ;; operations with no R7RS equivalent (macro? needs Crystal-side
@@ -44,7 +48,7 @@
     any append-map cons* count delete delete!
     every exact->inexact filter filter-map float? foldl foldr
     inexact->exact iota last-pair map-indexed partition print println
-    reduce take drop times write-to-string)
+    reduce take drop take-right last delete-duplicates option-ref times write-to-string)
   (import (scheme base) (scheme write))
   (begin
     ;; (times n body ...) — run body n times, purely for its side effects
@@ -86,6 +90,32 @@
 
     (define (drop lst n)
       (if (or (<= n 0) (null? lst)) lst (drop (cdr lst) (- n 1))))
+
+    ;; (take-right lst n) — SRFI-1: the last n elements (a shared tail of
+    ;; lst). Clamps like take: all of a shorter list, () for n<=0.
+    (define (take-right lst n)
+      (let loop ((lead (drop lst n)) (lag lst))
+        (if (pair? lead) (loop (cdr lead) (cdr lag)) (if (<= n 0) '() lag))))
+
+    ;; (delete-duplicates lst [=]) — SRFI-1: lst without its later
+    ;; duplicates (by =, default equal?); the first of each stays, in order.
+    (define (delete-duplicates lst . eq)
+      (let ((same? (if (pair? eq) (car eq) equal?)))
+        (let loop ((lst lst) (seen '()))
+          (cond ((null? lst) (reverse seen))
+                ((let in? ((s seen)) (and (pair? s) (or (same? (car s) (car lst)) (in? (cdr s)))))
+                 (loop (cdr lst) seen))
+                (else (loop (cdr lst) (cons (car lst) seen)))))))
+
+    ;; (option-ref opts key [default]) — the value after key in an options
+    ;; list of 'key value pairs, as creme's procedures take them last:
+    ;; (command-run "ls" '() 'timeout 5) looks up 'timeout in ('timeout 5).
+    ;; The first occurrence wins; default (#f when not given) otherwise.
+    (define (option-ref opts key . default)
+      (let loop ((opts opts))
+        (cond ((or (null? opts) (null? (cdr opts))) (if (pair? default) (car default) #f))
+              ((eq? (car opts) key) (cadr opts))
+              (else (loop (cddr opts))))))
 
     ;; (write-to-string v) — v's `write` (machine-readable) external
     ;; representation as a string, via an output-string port.
@@ -163,6 +193,9 @@
 
     (define (last-pair lst)
       (if (pair? (cdr lst)) (last-pair (cdr lst)) lst))
+
+    ;; (last lst) — SRFI-1: the last element of a non-empty list.
+    (define (last lst) (car (last-pair lst)))
 
     ;; (map-indexed f list) — f applied to each element AND its 0-based
     ;; index; e.g. used to unroll a fixed-size, compile-time-known-length

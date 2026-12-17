@@ -32,6 +32,18 @@
 ;;                          "&" -- a repeated key is simply included as
 ;;                          more than one pair, same as Ruby's
 ;;                          URI.encode_www_form taking an array of pairs
+;;   (uri-encode-www-form alist 'rfc3986) -> the same, each part encoded
+;;                          as uri-percent-encode does (RFC 3986's
+;;                          unreserved characters, "~" too, stay) but a
+;;                          space as "+": Python's urlencode. Keys may be
+;;                          symbols, values numbers.
+;;   (uri-percent-encode s [safe]) -> s percent-encoded as RFC 3986
+;;                          asks for a path segment or a query value:
+;;                          the unreserved characters (A-Z a-z 0-9
+;;                          - . _ ~) and the ASCII ones in the string
+;;                          safe stay,
+;;                          every other byte of s's UTF-8 becomes %XX
+;;                          (uppercase hex); a space is %20, not "+"
 ;;   (uri-decode-www-form qs)     -> qs parsed into a list of (key .
 ;;                          value) pairs, ONE PER OCCURRENCE, in
 ;;                          original order -- unlike (creme cgi)'s
@@ -69,7 +81,7 @@
 (define-library (creme uri)
   (export uri-parse uri->string uri? uri-scheme uri-userinfo uri-host
           uri-port uri-path uri-query uri-fragment uri-encode-www-form
-          uri-decode-www-form uri-join)
+          uri-decode-www-form uri-join uri-percent-encode)
   (import (scheme base) (creme string) (creme regex) (creme cgi))
   (begin
     (define-record-type <uri>
@@ -122,10 +134,37 @@
        (if (uri-query u) (string-append "?" (uri-query u)) "")
        (if (uri-fragment u) (string-append "#" (uri-fragment u)) "")))
 
-    (define (uri-encode-www-form alist)
-      (string-join
-       (map (lambda (kv) (string-append (cgi-escape (car kv)) "=" (cgi-escape (cdr kv)))) alist)
-       "&"))
+    (define (uri-encode-www-form alist . mode)
+      (let ((encode (cond ((null? mode) cgi-escape)
+                          ((eq? (car mode) 'rfc3986)
+                           (lambda (x)
+                             (string-replace (uri-percent-encode (cond ((symbol? x) (symbol->string x))
+                                                                       ((number? x) (number->string x))
+                                                                       (else x))
+                                                                 " ")
+                                             " " "+")))
+                          (else (error "uri-encode-www-form: the mode is 'rfc3986" (car mode))))))
+        (string-join
+         (map (lambda (kv) (string-append (encode (car kv)) "=" (encode (cdr kv)))) alist)
+         "&")))
+
+    (define (uri-percent-encode s . safe)
+      (let* ((keep (let ascii ((cs (if (pair? safe) (string->list (car safe)) '())))  ; a byte never stands for more
+                     (cond ((null? cs) '())
+                           ((< (char->integer (car cs)) 128) (cons (char->integer (car cs)) (ascii (cdr cs))))
+                           (else (ascii (cdr cs))))))
+             (bv (string->utf8 s))
+             (out (open-output-string)))
+        (let loop ((i 0))
+          (if (= i (bytevector-length bv))
+              (get-output-string out)
+              (let ((b (bytevector-u8-ref bv i)))
+                (if (or (<= 48 b 57) (<= 65 b 90) (<= 97 b 122) (memv b '(45 46 95 126)) (memv b keep))
+                    (write-char (integer->char b) out)
+                    (begin (write-char #\% out)
+                           (write-char (string-ref "0123456789ABCDEF" (quotient b 16)) out)
+                           (write-char (string-ref "0123456789ABCDEF" (remainder b 16)) out)))
+                (loop (+ i 1)))))))
 
     (define (uri-decode-www-form qs)
       (if (string=? qs "")

@@ -27,16 +27,11 @@
 ;; ===========================================================================
 
 (define-library (creme socket)
-  (import (scheme base) (creme builtin socket))
+  (import (scheme base) (only (creme extra) option-ref) (creme builtin socket))
   (export socket-connect socket-start-tls! socket-read-line socket-read-bytes socket-write
           socket-set-timeout! socket-close! socket-input-port socket-output-port
           socket? socket-tls? socket-error? socket-error-kind)
   (begin
-    (define (option opts key default)
-      (cond ((or (null? opts) (null? (cdr opts))) default)
-            ((eq? (car opts) key) (cadr opts))
-            (else (option (cddr opts) key default))))
-
     (define (checked r)
       (if (and (vector? r) (= (vector-length r) 3) (eq? (vector-ref r 0) 'socket-error))
           (error (string-append "socket " (symbol->string (vector-ref r 1)) ": " (vector-ref r 2))
@@ -52,15 +47,15 @@
       (and (socket-error? e) (cadr (error-object-irritants e))))
 
     (define (socket-connect host port . opts)
-      (checked (%socket-connect host port (option opts 'tls #f) (option opts 'timeout #f)
-                                (option opts 'ca-file #f))))
+      (checked (%socket-connect host port (option-ref opts 'tls #f) (option-ref opts 'timeout #f)
+                                (option-ref opts 'ca-file #f))))
 
     (define (socket-start-tls! conn . opts)
-      (checked (%socket-start-tls conn (option opts 'ca-file #f)))
+      (checked (%socket-start-tls conn (option-ref opts 'ca-file #f)))
       (if #f #f))
 
     (define (socket-read-line conn . opts)
-      (checked (%socket-read-line conn (option opts 'limit 1048576))))
+      (checked (%socket-read-line conn (option-ref opts 'limit 1048576))))
 
     (define (socket-read-bytes conn n)
       (checked (%socket-read-bytes conn n)))

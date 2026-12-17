@@ -14,10 +14,12 @@ module Creme::Builtins::ProcessLibrary
 
   # R7RS-exact name/contract: (command-line) -> list of strings, whose
   # first element is the program name. This module's Crystal-native ARGV
-  # doesn't include the program name, so it's prepended here.
+  # doesn't include the program name, so it's prepended here; a host that
+  # runs scripts sets Interpreter#command_line instead.
   @[Creme::SchemeFn("command-line", min: 0, max: 0)]
   def command_line(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
-    Creme.a_to_list(([PROGRAM_NAME] + ARGV).map { |arg| SchemeStr.new(arg).as(SchemeValue) })
+    words = interp.command_line || [PROGRAM_NAME] + ARGV
+    Creme.a_to_list(words.map { |arg| SchemeStr.new(arg).as(SchemeValue) })
   end
 end
 
@@ -110,6 +112,8 @@ module Creme::Builtins::ProcessExtra
   #   'stdout 'pipe    -- a pipe: process-read-line gives what the child
   #                       prints, line by line, as it prints it.
   #   'stderr STRING   -- same as 'stdout, for the child's stderr.
+  #   'stdin STRING    -- file path; opened for reading and used as the
+  #                       child's stdin (like shell `<`).
   #   'stdin SYMBOL    -- one of:
   #     'closed (default) -- child's stdin is an open, empty /dev/null.
   #     'inherit           -- child shares this process's own stdin.
@@ -135,6 +139,8 @@ module Creme::Builtins::ProcessExtra
         raise SchemeRuntimeError.new("process-spawn: #{ex.message}")
       end
 
+    # The child has its own copies of the files it was given; ours would stay open until the GC finalizes them.
+    {opts.stdout_io, opts.stderr_io, opts.stdin_redirect}.each { |io| io.close if io.is_a?(::File) }
     @@handles_mutex.synchronize { @@handles[process.pid] = process }
     if opts.stdout_piped
       lines = Channel(String).new(1024)
@@ -192,7 +198,7 @@ module Creme::Builtins::ProcessExtra
     chdir = nil
     stdout = nil
     stderr_path = nil
-    stdin_mode = "closed"
+    stdin_mode = "closed".as(String | SchemeStr)
     rest.each_slice(2) do |pair|
       key, value = pair[0], pair[1]
       raise SchemeRuntimeError.new("#{who}: expected a keyword symbol, got #{key.write_string}") unless key.is_a?(SchemeSym)
@@ -201,7 +207,7 @@ module Creme::Builtins::ProcessExtra
       when "chdir"  then chdir = string_arg(value, who)
       when "stdout" then stdout = value
       when "stderr" then stderr_path = string_arg(value, who)
-      when "stdin"  then stdin_mode = spawn_stdin_symbol(value, who)
+      when "stdin"  then stdin_mode = value.is_a?(SchemeStr) ? value : spawn_stdin_symbol(value, who)
       else
         raise SchemeRuntimeError.new("#{who}: unknown keyword '#{key.name} (expected 'env, 'chdir, 'stdout, 'stderr, or 'stdin)")
       end
@@ -212,7 +218,14 @@ module Creme::Builtins::ProcessExtra
     SpawnOptions.new(env, chdir, stdout_io, spawn_output_redirect(stderr_path, who), spawn_stdin_redirect(stdin_mode, who), stdout_piped)
   end
 
-  private def spawn_stdin_redirect(stdin_mode : String, who : String) : ::Process::Stdio
+  private def spawn_stdin_redirect(stdin_mode : String | SchemeStr, who : String) : ::Process::Stdio
+    if stdin_mode.is_a?(SchemeStr)
+      begin
+        return ::File.open(stdin_mode.value, "r").as(::Process::Stdio)
+      rescue ex : Exception
+        raise SchemeRuntimeError.new("#{who}: could not open '#{stdin_mode.value}' for reading: #{ex.message}")
+      end
+    end
     case stdin_mode
     when "inherit"   then ::Process::Redirect::Inherit
     when "keep-open" then ::Process::Redirect::Pipe

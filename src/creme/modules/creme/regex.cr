@@ -40,30 +40,26 @@ module Creme::Builtins::RegexLibrary
   def regexp_match_positions(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
     rx = regex_arg(args[0], "regexp-match-positions")
     s = regex_str_arg(args[1], "regexp-match-positions")
+    str = args[1].as(SchemeStr)
     start = args.size > 2 ? int_arg(args[2], "regexp-match-positions").to_i : 0
     raise SchemeRuntimeError.new("regexp-match-positions: start #{start} is outside the string") unless 0 <= start <= s.size
-    utf_checked = utf8_checked(s)
-    found = jit_fallback { |opts| rx.match(s, start, options: opts | utf_checked) }
+    # PCRE2 checks a subject's UTF-8 from the start offset to its end on every call, which made stepping through a
+    # long string from match to match quadratic. The string keeps what one check found (SchemeStr#valid_utf8?), so
+    # later calls skip it; an invalid string is left to PCRE2, which refuses it.
+    utf_checked = str.valid_utf8? ? Regex::MatchOptions::NO_UTF_CHECK : Regex::MatchOptions::None
+    # byte offsets both ways through the string's cached position: Regex#match(s, start) and MatchData#begin walk a
+    # string past ASCII from its start, which made stepping through it from match to match quadratic
+    from = str.byte_index(start)
+    found = jit_fallback { |opts| rx.match_at_byte_index(s, from, options: opts | utf_checked) }
     return FALSE.as(SchemeValue) unless found
     Creme.a_to_list((0..found.group_size).map do |i|
       if found[i]?
-        Cons.new(SchemeInt.new(found.begin(i).to_i64), SchemeInt.new(found.end(i).to_i64)).as(SchemeValue)
+        Cons.new(SchemeInt.new(str.char_index(found.byte_begin(i)).to_i64),
+          SchemeInt.new(str.char_index(found.byte_end(i)).to_i64)).as(SchemeValue)
       else
         FALSE.as(SchemeValue)
       end
     end)
-  end
-
-  # PCRE2 checks a subject's UTF-8 from the start offset to its end on every call, so stepping through a long string
-  # from match to match was quadratic. The last string found valid is remembered by identity (a SchemeStr's String
-  # never changes: string-set! puts a new one in its place), and later calls on it skip the check.
-  @@utf8_valid : String? = nil
-
-  private def utf8_checked(s : String) : Regex::MatchOptions
-    return Regex::MatchOptions::NO_UTF_CHECK if @@utf8_valid.same?(s)
-    return Regex::MatchOptions::None unless s.valid_encoding?
-    @@utf8_valid = s
-    Regex::MatchOptions::NO_UTF_CHECK
   end
 
   @[Creme::SchemeFn("regexp-extract", min: 2, max: 2)]
@@ -101,6 +97,13 @@ module Creme::Builtins::RegexLibrary
     rx = regex_arg(args[0], "regexp-split")
     s = regex_str_arg(args[1], "regexp-split")
     Creme.a_to_list(jit_fallback { |opts| s.split(rx, options: opts) }.map { |x| SchemeStr.new(x).as(SchemeValue) })
+  end
+
+  # (regexp-quote s) -> a pattern that matches s literally: a backslash before each character that has a meaning in
+  # a pattern, and before whitespace (which (?x) would drop).
+  @[Creme::SchemeFn("regexp-quote", min: 1, max: 1)]
+  def regexp_quote(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    SchemeStr.new(Regex.escape(regex_str_arg(args[0], "regexp-quote")))
   end
 
   @[Creme::SchemeFn("regexp?", min: 1, max: 1)]

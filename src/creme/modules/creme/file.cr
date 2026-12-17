@@ -222,6 +222,98 @@ module Creme::Builtins::FileExtra
     SchemeBool.of(File.file?(file_str_arg(args[0], "file-regular?")))
   end
 
+  # (file-directory? path) -> #t when path is a directory (a link is followed), #f for anything else or nothing there.
+  @[Creme::SchemeFn("file-directory?", min: 1, max: 1)]
+  def file_directory_p(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    SchemeBool.of(Dir.exists?(file_str_arg(args[0], "file-directory?")))
+  end
+
+  # (copy-file from to) -> unspecified. Copies the file from (a link is followed) to to, its bytes and permission
+  # bits; a file at to is replaced.
+  @[Creme::SchemeFn("copy-file", min: 2, max: 2)]
+  def copy_file(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    from = file_str_arg(args[0], "copy-file")
+    to = file_str_arg(args[1], "copy-file")
+    begin
+      File.copy(from, to)
+    rescue ex : File::Error | IO::Error
+      raise SchemeFileError.new("copy-file: #{ex.message}")
+    end
+    NIL.as(SchemeValue)
+  end
+
+  # (copy-tree from to) -> unspecified. Copies from to to as `cp -R` does: a directory with everything in it (to and
+  # its missing parents are made), files with their permission bits, links as links; sockets, FIFOs and devices are
+  # left out.
+  @[Creme::SchemeFn("copy-tree", min: 2, max: 2)]
+  def copy_tree(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    from = file_str_arg(args[0], "copy-tree")
+    to = file_str_arg(args[1], "copy-tree")
+    begin
+      copy_tree_into(from, to)
+    rescue ex : File::Error | IO::Error
+      raise SchemeFileError.new("copy-tree: #{ex.message}")
+    end
+    NIL.as(SchemeValue)
+  end
+
+  # (delete-tree path) -> unspecified. Removes path and, for a directory, everything in it, as `rm -rf` does: a link
+  # is removed, never followed; nothing there is fine. "" and "/" are refused.
+  @[Creme::SchemeFn("delete-tree", min: 1, max: 1)]
+  def delete_tree(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    path = file_str_arg(args[0], "delete-tree")
+    raise SchemeFileError.new("delete-tree: refusing to delete #{path.inspect}") if path.empty? || File.expand_path(path) == "/"
+    begin
+      delete_tree_at(path)
+    rescue ex : File::Error | IO::Error
+      raise SchemeFileError.new("delete-tree: #{ex.message}")
+    end
+    NIL.as(SchemeValue)
+  end
+
+  # (make-temp-directory [prefix [parent]]) -> the path of a new, empty directory "<prefix>-<random>" (mode 700) in
+  # parent (default: $TMPDIR, else /tmp); prefix defaults to "tmp". It is made with mkdir(2), which fails for a name
+  # that is taken, so no other program can be handed the same directory. (creme tempfile) exports it.
+  @[Creme::SchemeFn("make-temp-directory", min: 0, max: 2)]
+  def make_temp_directory(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
+    prefix = args.size > 0 ? file_str_arg(args[0], "make-temp-directory") : "tmp"
+    parent = args.size > 1 ? file_str_arg(args[1], "make-temp-directory") : Dir.tempdir
+    20.times do
+      path = File.join(parent, "#{prefix}-#{Random::Secure.hex(6)}")
+      begin
+        Dir.mkdir(path, 0o700)
+        return SchemeStr.new(path).as(SchemeValue)
+      rescue File::AlreadyExistsError
+      rescue ex : File::Error
+        raise SchemeFileError.new("make-temp-directory: #{ex.message}")
+      end
+    end
+    raise SchemeFileError.new("make-temp-directory: no free name in #{parent}")
+  end
+
+  private def copy_tree_into(from : String, to : String) : Nil
+    info = File.info(from, follow_symlinks: false)
+    if info.symlink?
+      File.symlink(File.readlink(from), to)
+    elsif info.directory?
+      Dir.mkdir_p(to)
+      Dir.each_child(from) { |name| copy_tree_into(File.join(from, name), File.join(to, name)) }
+    elsif info.file?
+      File.copy(from, to)
+    end
+  end
+
+  private def delete_tree_at(path : String) : Nil
+    info = File.info?(path, follow_symlinks: false)
+    return unless info
+    if info.directory?
+      Dir.each_child(path) { |name| delete_tree_at(File.join(path, name)) }
+      Dir.delete(path)
+    else
+      File.delete(path)
+    end
+  end
+
   @[Creme::SchemeFn("current-directory", min: 0, max: 0)]
   def current_directory(interp : Interpreter, env : Env, args : Array(SchemeValue)) : SchemeValue
     SchemeStr.new(Dir.current).as(SchemeValue)
