@@ -2,6 +2,7 @@
 # do not edit. `require "creme/library/cli"` compiles it into a
 # program, with every library it imports.
 require "../core"
+require "./extra"
 require "./scheme/base"
 require "./scheme/cxr"
 require "./scheme/process-context"
