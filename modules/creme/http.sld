@@ -1,7 +1,7 @@
 ;; (creme http): HTTP(S) clients.
 ;;
-;; The native ones (Crystal's HTTP::Client, 30 s timeouts), giving ((status . 200) (headers . (("name" . "value")
-;; ...)) (body . "text")):
+;; The native ones (Crystal's HTTP::Client, 30 s timeouts), giving (("status" . 200) ("headers" ("name" . "value")
+;; ...) ("body" . "text")), the keys strings (read them with assoc):
 ;;   (http-get url [headers]) (http-head url [headers]) (http-delete url [headers])
 ;;   (http-post url body [headers]) (http-put url body [headers]) (http-patch url body [headers])
 ;;   (http-request method url [headers [body]])

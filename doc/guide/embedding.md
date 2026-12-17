@@ -102,6 +102,19 @@ strings, numbers, booleans, `nil`, arrays, hashes, `JSON::Any`, ...) or a
 - `parent` given alone: evaluates directly against that env.
 - Both given: a fresh child of `parent`, seeded with `bindings` — register expensive callbacks once on a reusable `parent` env (see below), then reuse it as the chain root for many cheap, isolated calls.
 
+### A script's command line
+
+`(command-line)` is the process's own (`PROGRAM_NAME` and `ARGV`) unless the
+host sets `Interpreter#command_line`. A host that runs a script with
+arguments of its own sets it to what `creme FILE ARG...` would give — the
+program, the script's path, its arguments — so that `(creme cli)` names the
+program after the script and `cli` reads the script's arguments:
+
+```crystal
+interp = Creme::Interpreter.new
+interp.command_line = ["myhost", script_path] + script_args
+```
+
 ## Reading results back as native Crystal data
 
 `Creme.to_scheme`/`Creme.from_scheme` convert between `Creme::SchemeValue` and
