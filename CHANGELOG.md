@@ -15,6 +15,22 @@ both reaching their current shape) — not itemized individually here;
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-18
+
+### Added
+
+- `(creme env)`: `env-ref`. `(creme data)`: `object?`, `nullable`, `json-object?`, `object-or-empty?`, `nullify`, `truthy`.
+- `(creme extra)`: `error-text`, `error-tagged?`, `reraise`.
+- `(creme path)`: `basename`, `absolute-path`, `which`, `path-clean`, `path-parent`.
+- `(creme string)`: `string-blank?`, `presence`, `string-split-once`, `string-or-empty`, `text-of`, `normalize-newlines`,
+  `string-words`, `string-split-trim`, `parse-number`.
+- `(creme time)`: `now-iso`, `today`, `date-string`, `seconds-since`, `seconds-per-minute/hour/day`.
+- `(creme google chat)`: `chat-messages-since` takes `'deleted #t` to include deleted messages.
+
+### Fixed
+
+- `(creme google gmail)`: `gmail-send` no longer doubles the signature delimiter.
+
 ## [0.3.0] - 2026-12-17
 
 ### New libraries
