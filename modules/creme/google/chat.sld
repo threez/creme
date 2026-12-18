@@ -25,9 +25,10 @@
 ;; Messages:
 ;;   (chat-messages gog space ['max 100] ['page token])
 ;;       (values messages next-page): gog's listing, newest first
-;;   (chat-messages-since gog space since ['thread name] ['max 500])
+;;   (chat-messages-since gog space since ['thread name] ['max 500] ['deleted #t])
 ;;       the API's messages created after since (an ISO time), newest
-;;       first, whole pages until there are max or more
+;;       first, whole pages until there are max or more; 'deleted #t
+;;       asks for deleted messages too (they carry a deleteTime)
 ;;   (chat-api gog method params)
 ;;       any read of the Chat API: gog api call chat v1 METHOD --params
 ;;       JSON (params an alist) -> its answer
@@ -193,6 +194,7 @@
           (let* ((data (chat-api gog "chat.spaces.messages.list"
                                  (append `((parent . ,space) (pageSize . ,(if (= n 0) 50 100)) (orderBy . "createTime desc")
                                            (filter . ,wanted))
+                                         (if (option-ref opts 'deleted #f) '((showDeleted . #t)) '())
                                          (if page `((pageToken . ,page)) '()))))
                  (batch (listed data 'messages)))
             (let walk ((raws batch) (out out) (n n))
