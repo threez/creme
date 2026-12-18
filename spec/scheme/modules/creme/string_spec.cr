@@ -123,4 +123,22 @@ describe "(creme string) string-trim-left, string-trim-right" do
   it "trims one end" do
     ws(%((list (string-trim-left " \\t a b \\n") (string-trim-right " \\t a b \\n") (string-trim-right "") (string-trim-left "   ")))).should eq(%(("a b \\n" " \\t a b" "" "")))
   end
+
+  it "string-blank?, presence and string-split-once" do
+    w(%((list (string-blank? "") (string-blank? " \\t\\n") (string-blank? " a ")))).should eq("(#t #t #f)")
+    w(%((list (presence "x") (presence "") (presence #f) (presence 5)))).should eq(%(("x" #f #f #f)))
+    w(%((list (string-split-once "a=b=c" "=") (string-split-once "abc" "=") (string-split-once "=x" "=")))).should eq(%((("a" "b=c") ("abc") ("" "x"))))
+  end
+
+  it "string-or-empty gives a string back and \"\" for anything else" do
+    w(%((list (string-or-empty "a") (string-or-empty #f) (string-or-empty 5) (string-or-empty '())))).should eq(%(("a" "" "" "")))
+  end
+
+  it "text-of, normalize-newlines, string-words, string-split-trim and parse-number" do
+    w(%((list (text-of "a") (text-of 5) (text-of #f) (text-of '() "?") (text-of 7 "?") (text-of #f string?)))).should eq(%(("a" "5" "" "?" "7" #f)))
+    w(%((normalize-newlines "a\\r\\nb\\rc\\n"))).should eq(%("a\\nb\\nc\\n"))
+    w(%((list (string-words "  a  b\\tc ") (string-words "  ")))).should eq(%((("a" "b" "c") ())))
+    w(%((string-split-trim " a, b ,, c," ","))).should eq(%(("a" "b" "c")))
+    w(%((list (parse-number " 3 ") (parse-number "2.5") (parse-number "x") (parse-number "1/2") (parse-number "")))).should eq("(3.0 2.5 #f 0.5 #f)")
+  end
 end

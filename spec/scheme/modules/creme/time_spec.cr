@@ -2,7 +2,7 @@ require "../../../spec_helper"
 
 private def w(src : String) : String
   interp = Creme::Interpreter.new(library_search_path: ["./modules"])
-  Creme.run_source(interp, "(import (creme time)) #{src}").write_string
+  Creme.run_source(interp, "(import (scheme base) (creme time)) #{src}").write_string
 end
 
 describe "time module" do
@@ -36,7 +36,7 @@ end
 
 describe "string->time with one argument" do
   it "reads ISO 8601 timestamps the way Python's fromisoformat does" do
-    interp = ->(src : String) { Creme.run_source(Creme::Interpreter.new(library_search_path: ["./modules"]), "(import (creme time)) #{src}").write_string }
+    interp = ->(src : String) { Creme.run_source(Creme::Interpreter.new(library_search_path: ["./modules"]), "(import (scheme base) (creme time)) #{src}").write_string }
     interp.call(%((string->time "2023-11-14T22:13:20Z"))).should eq("1700000000.0")
     interp.call(%((string->time "2023-11-14T23:13:20+01:00"))).should eq("1700000000.0")
     interp.call(%((string->time "2023-11-14T23:13+01:00"))).should eq("1699999980.0")
@@ -49,7 +49,7 @@ end
 
 describe "time->string with a time zone" do
   it "formats in that zone, daylight saving included" do
-    interp = ->(src : String) { Creme.run_source(Creme::Interpreter.new(library_search_path: ["./modules"]), "(import (creme time)) #{src}").write_string }
+    interp = ->(src : String) { Creme.run_source(Creme::Interpreter.new(library_search_path: ["./modules"]), "(import (scheme base) (creme time)) #{src}").write_string }
     interp.call(%((time->string 1700000000 "%F %R %:z" "Europe/Berlin"))).should eq(%("2023-11-14 23:13 +01:00"))
     interp.call(%((time->string 1690000000 "%F %R %:z" "Europe/Berlin"))).should eq(%("2023-07-22 06:26 +02:00"))
     interp.call(%((time->string 1700000000 "%u"))).should eq(%("2"))
@@ -109,5 +109,10 @@ describe "(creme time) exact instants and calendar dates" do
     w(%((list (iso-date->days "2026-12-17") (iso-date->days "20261217") (iso-date->days "2026-1217") (iso-date->days "2026-02-30")))).should eq("(20804 20804 #f #f)")
     w(%((list (days->iso-date 20804) (days->iso-date -719528)))).should eq(%(("2026-12-17" "0000-01-01")))
     w(%((date->days 2026 2 30))).should eq(w(%((date->days 2026 3 2))))
+  end
+
+  it "now-iso, today, date-string, seconds-since and the seconds constants" do
+    w(%((list (date-string 1797600123.0) (date-string 1797634800.0 'zone "Europe/Berlin") (string? (today)) (= (string-length (today 'zone "local")) 10)))).should eq(%(("2026-12-18" "2026-12-19" #t #t)))
+    w(%((list (string-length (now-iso 'zone "UTC")) (char=? (string-ref (now-iso 'zone "UTC") (- (string-length (now-iso 'zone "UTC")) 1)) #\\Z) (seconds-since (- (current-time) 100)) seconds-per-day))).should match(/\A\(\d+ #t 100 86400\)\z/)
   end
 end

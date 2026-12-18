@@ -56,8 +56,8 @@
 
 (define-library (creme path)
   (export path rel-path path-build path-segment->string
-          dirname path-join expand-user)
-  (import (scheme base) (scheme process-context) (creme string) (creme format))
+          dirname path-join expand-user basename absolute-path which path-clean path-parent)
+  (import (scheme base) (scheme file) (scheme process-context) (creme string) (creme file) (creme format))
   (begin
     ;; Plain 2-string filesystem-path helpers (distinct from (creme pathname)'s
     ;; POSIX/record-based decomposition): `dirname` returns everything up to the
@@ -74,6 +74,54 @@
 
     (define (path-join dir name)
       (if (string=? dir "") name (string-append dir "/" name)))
+
+    ;; (basename path) -> the last part of path: "a/b/c.txt" -> "c.txt"; trailing
+    ;; and repeated slashes do not count ("a/b/" -> "b"); "" for "" or "/".
+    (define (basename path)
+      (let loop ((parts (string-split path "/")) (last ""))
+        (cond ((null? parts) last)
+              ((string=? (car parts) "") (loop (cdr parts) last))
+              (else (loop (cdr parts) (car parts))))))
+
+    ;; (absolute-path path) -> path made absolute against the current directory,
+    ;; with "." and repeated slashes dropped and ".." resolved by name (symlinks
+    ;; are not looked at).
+    (define (absolute-path path)
+      (let loop ((parts (string-split (if (string-prefix? path "/") path (string-append (current-directory) "/" path)) "/"))
+                 (out '()))
+        (cond ((null? parts) (string-append "/" (string-join (reverse out) "/")))
+              ((member (car parts) '("" ".")) (loop (cdr parts) out))
+              ((string=? (car parts) "..") (loop (cdr parts) (if (pair? out) (cdr out) out)))
+              (else (loop (cdr parts) (cons (car parts) out))))))
+
+    ;; (path-parent path) -> the directory part, as POSIX dirname does without
+    ;; the trailing-slash rules: "a/b/c" -> "a/b", "c" -> ".", "/c" -> "/".
+    (define (path-parent path)
+      (let loop ((i (- (string-length path) 1)))
+        (cond ((< i 0) ".")
+              ((char=? (string-ref path i) #\/) (if (= i 0) "/" (substring path 0 i)))
+              (else (loop (- i 1))))))
+
+    ;; (path-clean path) -> path without repeated slashes, "." parts and a trailing
+    ;; slash (Python's str(Path(p))): "a//b/./c/" -> "a/b/c"; "." for an empty
+    ;; relative path.
+    (define (path-clean path)
+      (let* ((parts (let loop ((ps (string-split path "/")) (out '()))
+                      (cond ((null? ps) (reverse out))
+                            ((member (car ps) '("" ".")) (loop (cdr ps) out))
+                            (else (loop (cdr ps) (cons (car ps) out))))))
+             (joined (string-join parts "/")))
+        (cond ((string-prefix? path "/") (string-append "/" joined))
+              ((string=? joined "") ".")
+              (else joined))))
+
+    ;; (which name) -> the first file called name in a directory of $PATH, or #f.
+    (define (which name)
+      (let loop ((dirs (string-split (or (get-environment-variable "PATH") "") ":")))
+        (cond ((null? dirs) #f)
+              ((and (not (string=? (car dirs) "")) (file-exists? (string-append (car dirs) "/" name)))
+               (string-append (car dirs) "/" name))
+              (else (loop (cdr dirs))))))
 
     ;; (expand-user path) -> path with a leading "~" or "~/" replaced by
     ;; $HOME (the shell's tilde). Anything else, "~user/..." included, and

@@ -12,6 +12,16 @@
 ;;   (string-normalize-spaces text)   -> the words of text (the runs between
 ;;       whitespace) joined by single spaces: XPath's normalize-space,
 ;;       Python's " ".join(text.split()).
+;;   (string-blank? s) -> whether s is empty or only whitespace
+;;   (presence x) -> x when it is a non-empty string, else #f
+;;   (string-or-empty x) -> x when it is a string, else "" (for text that may be missing)
+;;   (text-of x [otherwise]) -> x when it is a string, a number as text; anything
+;;       else otherwise (default ""), which may be a procedure to call with x
+;;   (normalize-newlines s) -> s with CRLF and lone CR as LF
+;;   (string-words s) -> the whitespace-separated words of s ('() for blank)
+;;   (string-split-trim s sep) -> the pieces of s at sep, trimmed, without empty ones
+;;   (parse-number s) -> the number s says (trimmed), as an inexact real, or #f
+;;   (string-split-once s sep) -> (before after) at the first sep, (s) without one
 ;;   (closest-matches word choices [n [cutoff]]) -> up to n (default 3) of the
 ;;       strings in choices whose similarity to word is at least cutoff
 ;;       (default 0.6), most similar first; equal scores keep the order of
@@ -23,8 +33,55 @@
           string-replace string-reverse string-split string-suffix?
           string-translate string-trim string-trim-left string-trim-right string-upcase
           string-take string-take-right string-lines
-          string-wrap string-similarity closest-matches string-normalize-spaces)
+          string-wrap string-similarity closest-matches string-normalize-spaces
+          string-blank? presence string-or-empty string-split-once
+          text-of normalize-newlines string-words string-split-trim parse-number)
   (begin
+    ;; (string-blank? s) -> whether s is empty or only whitespace
+    (define (string-blank? s) (string=? (string-trim s) ""))
+
+    ;; (presence x) -> x when it is a non-empty string, else #f
+    (define (presence x) (and (string? x) (not (string=? x "")) x))
+
+    ;; (string-or-empty x) -> x when it is a string, else ""
+    (define (string-or-empty x) (if (string? x) x ""))
+
+    ;; (text-of x [otherwise])
+    (define (text-of x . otherwise)
+      (cond ((string? x) x)
+            ((number? x) (number->string x))
+            ((null? otherwise) "")
+            ((procedure? (car otherwise)) ((car otherwise) x))
+            (else (car otherwise))))
+
+    ;; (normalize-newlines s)
+    (define (normalize-newlines s)
+      (if (string-contains? s "\r")
+          (string-replace (string-replace s "\r\n" "\n") "\r" "\n")
+          s))
+
+    ;; (string-words s)
+    (define (string-words s) (words-of s))
+
+    ;; (string-split-trim s sep)
+    (define (string-split-trim s sep)
+      (let loop ((ps (string-split s sep)) (out '()))
+        (cond ((null? ps) (reverse out))
+              ((string=? (string-trim (car ps)) "") (loop (cdr ps) out))
+              (else (loop (cdr ps) (cons (string-trim (car ps)) out))))))
+
+    ;; (parse-number s)
+    (define (parse-number s)
+      (let ((n (string->number (string-trim s))))
+        (and n (real? n) (inexact n))))
+
+    ;; (string-split-once s sep) -> (before after) at the first sep, or (s) when there is none
+    (define (string-split-once s sep)
+      (let ((i (string-index-of s sep)))
+        (if (and i (>= i 0))
+            (list (substring s 0 i) (substring s (+ i (string-length sep)) (string-length s)))
+            (list s))))
+
     (define (words-of text)
       (let loop ((i 0) (start #f) (out '()))
         (cond ((= i (string-length text))
