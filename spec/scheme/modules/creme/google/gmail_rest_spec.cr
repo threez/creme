@@ -186,4 +186,20 @@ describe "(creme google gmail) over REST" do
       FileUtils.rm_rf(dir)
     end
   end
+
+  it "does not repeat the delimiter when the signature file already starts with one" do
+    dir = File.tempname("gmail-rest")
+    Dir.mkdir_p(dir)
+    File.write("#{dir}/sig.html", "<div>-- <br><br><b>Vincent</b></div>")
+    begin
+      w(%(#{api} (gmail-send api 'text "hi" 'to '("x@example.org") 'from "me@example.com" 'signature-file "#{dir}/sig.html")))
+      mail = sent_mail
+      mail.should contain("-- \nVincent")
+      mail.scan(/^--$/m).size.should eq(0) # no bare second delimiter line
+      mail.scan(/^-- $/m).size.should eq(1)
+      mail.scan("-- <br>").size.should eq(1)
+    ensure
+      FileUtils.rm_rf(dir)
+    end
+  end
 end

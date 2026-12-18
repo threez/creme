@@ -734,6 +734,7 @@
       (utf8-decode (read-file-bytes path)))
 
     (define html-rx (regexp "<[a-zA-Z/!]"))
+    (define sig-delimiter-rx (regexp "^\\s*--[ \\t]*(\\r?\\n|$)\\s*"))
 
     ;; the signature: (values plain html), or #f #f. 'signature-file is a text or HTML file; 'signature #t asks
     ;; Gmail for the send-as address's own (that needs the gmail.settings.basic scope)
@@ -794,9 +795,15 @@
                                                 "\nSubject: " orig-subject "\nTo: " (or (gmail-header original "to") "") "\n\n"
                                                 (let-values (((t h f) (gmail-body (gmail-message api forward-of)))) (or t "")))
                                  text))
-                 (plain (if sig-plain (string-append note-plain "\n\n-- \n" sig-plain) note-plain))
+                 ;; a signature copied from Gmail already starts with its own "-- " line: add ours only when it does not
+                 (sig-own? (and sig-plain (regexp-search sig-delimiter-rx sig-plain) #t))
+                 (plain (cond ((not sig-plain) note-plain)
+                              (sig-own? (string-append note-plain "\n\n-- \n" (regexp-replace sig-delimiter-rx "" sig-plain)))
+                              (else (string-append note-plain "\n\n-- \n" sig-plain))))
                  (body-html (or (option-ref opts 'html #f) (text->html note-plain)))
-                 (html (if sig-html (string-append body-html "<br><div>-- <br>" sig-html "</div>") body-html))
+                 (html (cond ((not sig-html) body-html)
+                             (sig-own? (string-append body-html "<br>" sig-html))
+                             (else (string-append body-html "<br><div>-- <br>" sig-html "</div>"))))
                  (headers (string-append
                             (address-header-folded "From" (address-list (list from)))
                             (address-header-folded "To" to)
