@@ -48,9 +48,33 @@
     any append-map cons* count delete delete!
     every exact->inexact filter filter-map float? foldl foldr
     inexact->exact iota last-pair map-indexed partition print println
-    reduce take drop take-right last delete-duplicates option-ref times write-to-string)
+    reduce take drop take-right last delete-duplicates option-ref times write-to-string
+    error-text error-tagged? reraise)
   (import (scheme base) (scheme write))
   (begin
+    ;; (error-text e [otherwise]) -> what went wrong as text: an error's message,
+    ;; a raised string as it is, else otherwise (default "error").
+    (define (error-text e . otherwise)
+      (cond ((error-object? e) (error-object-message e))
+            ((string? e) e)
+            ((pair? otherwise) (car otherwise))
+            (else "error")))
+
+    ;; (error-tagged? e tag) -> whether e is an error raised as
+    ;; (error "message" 'tag ...): its first irritant is the symbol tag. A
+    ;; program tells its own errors from others this way.
+    (define (error-tagged? e tag)
+      (and (error-object? e)
+           (let ((irritants (error-object-irritants e)))
+             (and (pair? irritants) (eq? (car irritants) tag)))))
+
+    ;; (reraise e) -> raises e again: an error object with its message and
+    ;; irritants (so it can be caught as an error again), anything else as it is.
+    (define (reraise e)
+      (if (error-object? e)
+          (apply error (error-object-message e) (error-object-irritants e))
+          (raise e)))
+
     ;; (times n body ...) — run body n times, purely for its side effects
     ;; (a fresh loop variable isn't bound the way `do` normally provides
     ;; one, since callers using this just want repetition, not an index).

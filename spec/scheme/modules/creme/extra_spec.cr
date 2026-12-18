@@ -25,4 +25,10 @@ describe "(creme extra) take-right, last, delete-duplicates, option-ref" do
             (option-ref '(a 1 a 2) 'a) (option-ref '(a) 'a 'odd))
       SCM
   end
+
+  it "error-text, error-tagged? and reraise" do
+    w(%((list (guard (e (#t (error-text e))) (error "boom" 1)) (guard (e (#t (error-text e))) (raise "text")) (guard (e (#t (error-text e))) (raise 5)) (guard (e (#t (error-text e "other"))) (raise 5))))).should eq(%(("boom" "text" "error" "other")))
+    w(%((list (guard (e (#t (error-tagged? e 'mine))) (error "x" 'mine 1)) (guard (e (#t (error-tagged? e 'mine))) (error "x" 'other)) (guard (e (#t (error-tagged? e 'mine))) (raise 'q))))).should eq("(#t #f #f)")
+    w(%((list (guard (e (#t (list (error-object-message e) (error-object-irritants e)))) (guard (e (#t (reraise e))) (error "a" 1 2))) (guard (e (#t e)) (guard (e2 (#t (reraise e2))) (raise 'sym)))))).should eq(%((("a" (1 2)) sym)))
+  end
 end

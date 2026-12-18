@@ -11,6 +11,11 @@ describe "(creme data)" do
       .should eq(%(((id . 7) (tags "a" #f) (ok . #t) (none . #f) (empty))))
   end
 
+  it "object? tells an alist with symbol keys, and nullable turns #f into json-null" do
+    w(%((list (object? '((a . 1))) (object? '()) (object? json-empty-object) (object? '(1 2)) (object? '((a . 1) 2)) (object? "x") (object? '((1 . 2)))))).should eq("(#t #f #f #f #f #f #f)")
+    w(%((list (nullable 5) (eq? (nullable #f) json-null) (data->json (list (nullable #f) (nullable "x")))))).should eq(%((5 #t "[null,\\"x\\"]")))
+  end
+
   it "reads JSON exactly with 'exact: null and {} come back as written" do
     w(<<-SCM).should eq(%(("{\\"a\\":null,\\"b\\":{},\\"c\\":[],\\"d\\":[{}],\\"e\\":false}" #t #t)))
       (let ((x (json->data "{\\"a\\":null,\\"b\\":{},\\"c\\":[],\\"d\\":[{}],\\"e\\":false}" 'exact)))
@@ -70,5 +75,11 @@ describe "(creme data) numbers past the machine's" do
     w(%((json->data "{\\"a\\":1,\\"b\\":2,\\"a\\":3}"))).should eq("((a . 3) (b . 2))")
     w(%((guard (e (#t (error-object-message e))) (json->data "[1] x"))))
       .should eq(%("json->data: invalid json: Unexpected char 'x' at line 1, column 5"))
+  end
+
+  it "json-object?, object-or-empty?, nullify and truthy" do
+    w(%((list (json-object? '((a . 1))) (json-object? json-empty-object) (json-object? '()) (object-or-empty? '()) (object-or-empty? '(1))))).should eq("(#t #t #f #t #f)")
+    w(%((data->json (nullify '((a . #f) (b 1 #f) (c . ((d . #f)))))))).should eq(%("{\\"a\\":null,\\"b\\":[1,null],\\"c\\":{\\"d\\":null}}"))
+    w(%((list (truthy 5) (truthy "x") (truthy '(1)) (truthy #f) (truthy 0) (truthy 0.0) (truthy "") (truthy '()) (truthy json-null) (truthy json-empty-object)))).should eq(%((5 "x" (1) #f #f #f #f #f #f #f)))
   end
 end

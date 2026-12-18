@@ -19,6 +19,18 @@ describe "env module" do
     end
   end
 
+  it "env-ref gives the value, or the default (or #f) when the variable is unset or empty" do
+    key = "SCHEME_CR_ENV_SPEC_REF"
+    begin
+      w(%((env-ref "#{key}"))).should eq("#f")
+      w(%((env-ref "#{key}" "d"))).should eq(%("d"))
+      w(%((set-environment-variable! "#{key}" "")(list (env-ref "#{key}") (env-ref "#{key}" "d")))).should eq(%((#f "d")))
+      w(%((set-environment-variable! "#{key}" "v")(list (env-ref "#{key}") (env-ref "#{key}" "d")))).should eq(%(("v" "v")))
+    ensure
+      ENV.delete(key)
+    end
+  end
+
   it "returns #f for a variable that isn't set" do
     w(%((get-environment-variable "SCHEME_CR_ENV_SPEC_MISSING_VAR"))).should eq("#f")
   end

@@ -27,6 +27,19 @@
 ;;                         added at the end
 ;;   (omit x 'key ...)     x without these keys
 ;;
+;;   (object? x)           whether x is an object: a non-empty list of
+;;                         (symbol . value) pairs ('() and json-empty-object
+;;                         are not: test them yourself)
+;;   (json-object? x)      an object as (json->data text 'exact) reads it:
+;;                         (object? x) or json-empty-object
+;;   (object-or-empty? x)  (json-object? x) or '()
+;;   (nullable x)          x, or json-null when x is #f, to write a missing
+;;                         value as null
+;;   (nullify x)           x with every #f (in lists and pairs, not in the
+;;                         key of a pair) replaced by json-null
+;;   (truthy x)            x when it holds something: not #f, json-null,
+;;                         json-empty-object, '(), 0 or ""; else #f
+;;
 ;;   json-null             written as null, where #f would be written as false
 ;;   json-empty-object     written as {}, where '() would be written as []
 ;;
@@ -37,13 +50,35 @@
 (define-library (creme data)
   (import (scheme base) (scheme char) (except (creme builtin json) json-empty-object)
           (rename (only (creme builtin json) json-empty-object) (json-empty-object empty-object)))
-  (export json->data data->json ref pick where put omit json-null json-empty-object)
+  (export json->data data->json ref pick where put omit object? json-object? object-or-empty? nullable nullify truthy json-null json-empty-object)
   (begin
     ;; What data->json writes as null (reading gives #f for null): for output
     ;; that must say null, not false. It is the eof object, which is not data.
     (define json-null (eof-object))
     ;; What data->json writes as {}, where '() would be written as [].
     (define json-empty-object (empty-object))
+    (define (object? x)
+      (and (pair? x)
+           (let loop ((x x))
+             (cond ((null? x) #t)
+                   ((and (pair? x) (pair? (car x)) (symbol? (caar x))) (loop (cdr x)))
+                   (else #f)))))
+    (define (json-object? x) (or (eq? x json-empty-object) (object? x)))
+    (define (object-or-empty? x) (or (null? x) (json-object? x)))
+    (define (nullable x) (if x x json-null))
+    (define (nullify x)
+      (cond ((not x) json-null)
+            ((list? x) (map nullify x))
+            ((pair? x) (cons (nullify (car x)) (nullify (cdr x))))
+            (else x)))
+    (define (truthy x)
+      (and x
+           (not (eq? x json-null))
+           (not (eq? x json-empty-object))
+           (not (null? x))
+           (not (and (number? x) (zero? x)))
+           (not (equal? x ""))
+           x))
     (define (key-of k)
       (cond ((symbol? k) k)
             ((string? k) (string->symbol k))
