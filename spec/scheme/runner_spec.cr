@@ -175,7 +175,7 @@ end
 describe "Creme.run_source with plain Crystal bindings" do
   it "converts each value with Creme.to_scheme" do
     interp = Creme::Interpreter.new
-    result = Creme.run_source(interp, %[(string-append name "!")], bindings: {"name" => "Ada"})
+    result = Creme.run_source(interp, %((string-append name "!")), bindings: {"name" => "Ada"})
     result.as(Creme::SchemeStr).value.should eq("Ada!")
   end
 
