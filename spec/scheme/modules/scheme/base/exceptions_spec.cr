@@ -154,7 +154,7 @@ describe "error-object-message on file and read errors" do
                        (let ((p (open-output-string))) (write (error-object-irritants e) p) (get-output-string p)))))
         (file-read "/nonexistent/dir/file"))
       SCM
-    w(<<-'SCM').should eq("#t")
+    w(<<-SCM).should eq("#t")
       (import (scheme read))
       (guard (e ((read-error? e) (string? (error-object-message e)))) (read (open-input-string "(1 2")))
       SCM

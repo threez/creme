@@ -72,12 +72,80 @@ private def cluster_setup : String
     SCHEME
 end
 
+# A started node "n1" whose only peer, "n2", isn't registered on the transport.
+private def lone_node : String
+  <<-SCHEME
+    (define transport (raft-scheme-transport-in-memory))
+    (define node
+      (raft-scheme-start!
+        (raft-scheme-node "n1" '("n2")
+          (raft-scheme-state-machine (lambda (cmd) cmd) (lambda () '()) (lambda (data) #t))
+          transport ":memory:"
+          (raft-scheme-config 'election-timeout-min 50 'election-timeout-max 100 'heartbeat-interval 20))))
+    SCHEME
+end
+
 describe "(creme raft-scheme)", tags: "raft" do
   it "elects a leader among a 3-node in-memory cluster" do
     w(<<-SCHEME).should eq("#t")
       #{cluster_setup}
       (for-each raft-scheme-stop! nodes)
       (if leader #t #f)
+      SCHEME
+  end
+
+  it "keeps starting elections while no peer answers" do
+    w(<<-SCHEME).should eq("#t")
+      #{lone_node}
+      (sleep-ms! 1000)
+      (define started (cdr (assq 'elections-started (raft-scheme-metrics node))))
+      (raft-scheme-stop! node)
+      (> started 1)
+      SCHEME
+  end
+
+  # One side of a split vote: the peer grants every pre-vote, but always has
+  # voted for itself when the real vote comes. The candidate must time out and
+  # try again; both sides waiting for the other is a cluster without a leader.
+  it "starts a new election after a split vote" do
+    w(<<-SCHEME).should eq("#t")
+      (import (creme actor))
+      #{lone_node}
+      (define (rival-loop)
+        (let ((msg (receive!)))
+          (case (car msg)
+            ((pre-vote)
+             (send! transport (list 'deliver "n1" (list 'pre-vote-response 0 #t "n2" (list-ref msg 5)) "n2")))
+            ((request-vote)
+             (send! transport (list 'deliver "n1" (list 'request-vote-response (list-ref msg 1) #f "n2") "n2"))))
+          (rival-loop)))
+      (send! transport (list 'register "n2" (spawn rival-loop)))
+      (sleep-ms! 1000)
+      (define metrics (raft-scheme-metrics node))
+      (raft-scheme-stop! node)
+      (and (> (cdr (assq 'elections-started metrics)) 1)
+           (> (cdr (assq 'term metrics)) 1)
+           (= (cdr (assq 'elections-won metrics)) 0))
+      SCHEME
+  end
+
+  # The removed node is never told that its removal was committed, so it times
+  # out and campaigns; the others still hear from their leader and say no.
+  it "keeps its leader while a removed peer campaigns" do
+    w(<<-SCHEME).should eq("(#t #t leader)")
+      #{cluster_setup}
+      (define (elections-started node) (cdr (assq 'elections-started (raft-scheme-metrics node))))
+      (define removed (if (eq? leader (car nodes)) (cadr nodes) (car nodes)))
+      (define before (elections-started removed))
+      (define term (cdr (assq 'term (raft-scheme-metrics leader))))
+      (raft-scheme-remove-peer! leader (if (eq? removed (car nodes)) "n1" "n2"))
+      (sleep-ms! 1500)
+      (define result
+        (list (> (elections-started removed) before)
+              (= term (cdr (assq 'term (raft-scheme-metrics leader))))
+              (raft-scheme-role leader)))
+      (for-each raft-scheme-stop! nodes)
+      result
       SCHEME
   end
 

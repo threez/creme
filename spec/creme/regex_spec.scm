@@ -47,6 +47,10 @@
     (should-match-native? '((regexp-replace-all (regexp "\\d+") "N" "a 1 b 2 c"))))
 
   (it "regexp-split splits on every match, keeping empty pieces between adjacent matches"
-    (should-match-native? '((regexp-split (regexp ",") "a,b,,c")))))
+    (should-match-native? '((regexp-split (regexp ",") "a,b,,c"))))
+
+  (it "regexp-quote escapes every character with a meaning in a pattern"
+    (should-match-native? '((regexp-quote "a.b*c(d)[e]{2}?$^|\\x y-z:=!<>+")))
+    (should-match-native? '((regexp-matches? (regexp (regexp-quote "a.c")) "abc")))))
 
 (spec-summary!)

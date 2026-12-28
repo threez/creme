@@ -23,6 +23,7 @@ dependencies:
     github: threez/rfc8439.cr
   prof:
     github: threez/prof.cr
+    version: ">= 0.2.4"
   mux:
     github: threez/mux.cr
   radix:

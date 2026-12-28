@@ -2,8 +2,10 @@
 # do not edit. `require "creme/library/path"` compiles it into a
 # program, with every library it imports.
 require "../core"
+require "./file"
 require "./format"
 require "./scheme/base"
+require "./scheme/file"
 require "./scheme/process-context"
 require "./string"
 
