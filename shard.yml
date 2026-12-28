@@ -1,5 +1,5 @@
 name: creme
-version: 0.3.1
+version: 0.3.2
 
 authors:
   - Vincent Landgraf <vincent@landgrafx.de>
@@ -23,6 +23,7 @@ dependencies:
     github: threez/rfc8439.cr
   prof:
     github: threez/prof.cr
+    version: ">= 0.2.4"
   mux:
     github: threez/mux.cr
   radix:
@@ -35,4 +36,4 @@ dependencies:
 development_dependencies:
   ameba:
     github: crystal-ameba/ameba
-    version: ~> 1.7.0
+    version: ~> 1.7.1

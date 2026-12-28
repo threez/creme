@@ -15,6 +15,19 @@ both reaching their current shape) — not itemized individually here;
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-28
+
+### Fixed
+
+- `(creme raft-scheme)`, and `(creme raft)` where it runs on it: a node now retries an election that ended without a
+  majority. Before, two nodes splitting a vote left the cluster without a leader for good.
+- `(creme raft-scheme)`: a node that is removed from the cluster, or was cut off for a while, no longer deposes a
+  working leader.
+- icecreme: `#e1.5` and other exact decimals read again (3/2), and `regexp-quote` exists, so importing `(creme regex)`
+  with a prefix works.
+- `require "creme/library/env"` and `"creme/library/path"` load the libraries `(creme env)` and `(creme path)` import.
+- `creme --profile` on FreeBSD 15.2: no more empty profiles and `libunwind` warnings (needs `prof` 0.2.4).
+
 ## [0.3.1] - 2026-12-18
 
 ### Added

@@ -286,6 +286,22 @@ static Value bi_regexp_split(VM *vm, Value *args, int nargs) {
   return pieces;
 }
 
+/* (regexp-quote s) -- a pattern that matches s literally. Escapes what
+ * Crystal's Regex.escape does, which native uses. */
+static Value bi_regexp_quote(VM *vm, Value *args, int nargs) {
+  (void)vm;
+  if (nargs != 1 || args[0].tag != T_STR) creme_abort("regexp-quote: expected (string)");
+  int len = args[0].aux;
+  char *buf = GC_MALLOC_ATOMIC((size_t)len * 2 + 1);
+  int n = 0;
+  for (int i = 0; i < len; i++) {
+    char c = args[0].as.chars[i];
+    if (c != 0 && strchr(" .\\+*?[^]$(){}=!<>|:-", c)) buf[n++] = '\\';
+    buf[n++] = c;
+  }
+  return v_str(buf, n);
+}
+
 void creme_register_regex_builtins(VM *vm) {
   creme_register_builtin(vm, "regexp", bi_regexp);
   creme_register_builtin(vm, "regexp-matches?", bi_regexp_matches_p);
@@ -293,6 +309,7 @@ void creme_register_regex_builtins(VM *vm) {
   creme_register_builtin(vm, "regexp-search", bi_regexp_search);
   creme_register_builtin(vm, "regexp-extract", bi_regexp_extract);
   creme_register_builtin(vm, "regexp-match-positions", bi_regexp_match_positions);
+  creme_register_builtin(vm, "regexp-quote", bi_regexp_quote);
   creme_register_builtin(vm, "regexp-replace", bi_regexp_replace);
   creme_register_builtin(vm, "regexp-replace-all", bi_regexp_replace_all);
   creme_register_builtin(vm, "regexp-split", bi_regexp_split);

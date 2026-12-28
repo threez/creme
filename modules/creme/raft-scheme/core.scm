@@ -481,6 +481,17 @@
              (sleep-ms! delay)
              (send! self-ref (list 'election-timeout epoch))))))
 
+;; Replaces any running election ticker: a tick from an older epoch is
+;; ignored. Every election attempt has to call this too, not only the return
+;; to follower -- a ticker fires once, so an attempt that ends without a
+;; majority (a split vote, unreachable peers) would otherwise be the last one
+;; this node ever makes, and two nodes splitting a vote would leave the
+;; cluster without a leader for good.
+(define (raft-reset-election-ticker! st self-ref)
+  (let ((epoch (+ 1 (raft-ns-get st 'election-epoch))))
+    (raft-ns-set! st 'election-epoch epoch)
+    (raft-start-election-ticker! st self-ref epoch)))
+
 (define (raft-start-heartbeat-ticker! st self-ref epoch)
   (let ((interval (raft-cfg (raft-ns-get st 'config) 'heartbeat-interval 50)))
     (spawn (lambda () (raft-heartbeat-ticker-loop self-ref epoch interval)))))
@@ -503,13 +514,12 @@
       (begin
         (raft-ns-set! st 'current-term term)
         (raft-ns-set! st 'voted-for #f)
+        (raft-ns-set! st 'leader-id #f)
         (raft-log-save-metadata! (raft-ns-get st 'log-db) term #f))
       #f)
   (if (not (eq? (raft-ns-get st 'role) 'follower)) (raft-fail-pending-requests! st 'not-leader-anymore) #f)
   (raft-ns-set! st 'role 'follower)
-  (let ((epoch (+ 1 (raft-ns-get st 'election-epoch))))
-    (raft-ns-set! st 'election-epoch epoch)
-    (raft-start-election-ticker! st self-ref epoch)))
+  (raft-reset-election-ticker! st self-ref))
 
 (define (raft-become-leader! st self-ref)
   (raft-ns-set! st 'role 'leader)
@@ -534,6 +544,7 @@
     (raft-ns-set! st 'voted-for (raft-ns-get st 'id))
     (raft-log-save-metadata! db term (raft-ns-get st 'id))
     (raft-ns-set! st 'role 'candidate)
+    (raft-reset-election-ticker! st self-ref)
     (raft-ns-set! st 'votes-received (list (raft-ns-get st 'id)))
     (for-each (lambda (peer)
                 (raft-send! st peer (list 'request-vote term (raft-ns-get st 'id)
@@ -561,15 +572,17 @@
 (define (raft-start-election! st self-ref)
   (if (raft-is-learner? st)
       #f
-      (let* ((db (raft-ns-get st 'log-db))
-             (term (+ 1 (raft-ns-get st 'current-term)))
-             (epoch (raft-ns-get st 'election-epoch)))
+      (let ((db (raft-ns-get st 'log-db))
+            (term (+ 1 (raft-ns-get st 'current-term))))
         (raft-ns-set! st 'role 'pre-candidate)
+        (raft-ns-set! st 'leader-id #f)
+        (raft-reset-election-ticker! st self-ref)
         (raft-ns-set! st 'prevotes-received (list (raft-ns-get st 'id)))
         (raft-metric-inc! st 'elections-started)
         (for-each (lambda (peer)
                     (raft-send! st peer (list 'pre-vote term (raft-ns-get st 'id)
-                                              (raft-log-last-index db) (raft-log-last-term db) epoch)))
+                                              (raft-log-last-index db) (raft-log-last-term db)
+                                              (raft-ns-get st 'election-epoch))))
                   (raft-ns-get st 'peers))
         (raft-maybe-start-real-election! st self-ref))))
 
@@ -765,7 +778,11 @@
 (define (raft-handle-pre-vote! st self-ref msg)
   (let ((term (list-ref msg 1)) (cand-id (list-ref msg 2))
         (cand-last-index (list-ref msg 3)) (cand-last-term (list-ref msg 4)) (epoch (list-ref msg 5)))
+    ;; leader-id is only set while we lead or hear from a leader (an election
+    ;; timeout clears it). Refusing then keeps a node that merely lost contact,
+    ;; or was removed from the cluster, from deposing a working leader.
     (let ((granted (and (not (raft-is-learner? st))
+                        (not (raft-ns-get st 'leader-id))
                         (>= term (raft-ns-get st 'current-term))
                         (raft-log-up-to-date? st cand-last-term cand-last-index))))
       ;; Reply with OUR OWN real current-term (not an echo of the

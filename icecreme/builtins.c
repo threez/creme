@@ -3953,6 +3953,51 @@ static Value bi_vector_to_string(VM *vm, Value *args, int nargs) {
   }
   return v_str(buf, len);
 }
+
+/* The number a decimal spells exactly: "1.5" is 3/2, "1e2" is 100 -- what
+ * (creme compiler reader) needs for #e1.5, as native's lexer has it
+ * (exact_decimal, lexer.cr). #f when `s` is not a finite decimal, or when its
+ * exponent is so large that the power of ten would exhaust memory. */
+static Value exact_decimal(const char *s) {
+  char *digits = xmalloc(strlen(s) + 2);
+  int n = 0, scale = 0, negative = *s == '-';
+  if (*s == '+' || *s == '-') s++;
+  while (*s >= '0' && *s <= '9') digits[n++] = *s++;
+  if (*s == '.') {
+    s++;
+    while (*s >= '0' && *s <= '9') { digits[n++] = *s++; scale++; }
+  }
+  digits[n] = 0;
+  long exponent = 0;
+  int valid = n > 0;
+  if (valid && (*s == 'e' || *s == 'E')) {
+    const char *first = s + 1 + (s[1] == '+' || s[1] == '-');
+    char *end;
+    valid = *first >= '0' && *first <= '9';
+    exponent = strtol(s + 1, &end, 10); /* saturates, so the range check below holds */
+    s = end;
+  }
+  if (!valid || *s != 0 || exponent > 100000 || exponent < -100000) {
+    free(digits);
+    return v_bool(0);
+  }
+  long power = exponent - scale;
+  mpz_t ten;
+  mpq_t q;
+  mpz_init(ten);
+  mpq_init(q);
+  mpz_set_str(mpq_numref(q), digits, 10);
+  free(digits);
+  if (negative) mpz_neg(mpq_numref(q), mpq_numref(q));
+  mpz_ui_pow_ui(ten, 10, (unsigned long)(power < 0 ? -power : power));
+  if (power < 0) mpz_set(mpq_denref(q), ten);
+  else mpz_mul(mpq_numref(q), mpq_numref(q), ten);
+  Value result = make_rational_from_mpq(q);
+  mpq_clear(q);
+  mpz_clear(ten);
+  return result;
+}
+
 /* Optional 2nd arg: an explicit radix (2/8/10/16), needed by (creme
  * compiler reader)'s own #b/#o/#x-prefixed literal parsing -- previously
  * silently ignored here (always base 10), so a hex/octal/binary literal
@@ -3960,7 +4005,7 @@ static Value bi_vector_to_string(VM *vm, Value *args, int nargs) {
  * failed to parse under icecreme specifically (reader.sld delegates the
  * actual digit-parsing to this builtin). Floats only ever make sense in
  * base 10 (R7RS has no hex/octal/binary float syntax), so strtod is only
- * tried there. */
+ * tried there. Of the prefixes only #e is understood. */
 static Value bi_string_to_number(VM *vm, Value *args, int nargs) {
   (void)vm;
   int len;
@@ -3972,6 +4017,11 @@ static Value bi_string_to_number(VM *vm, Value *args, int nargs) {
   char *buf = xmalloc((size_t)len + 1);
   memcpy(buf, s, (size_t)len);
   buf[len] = 0;
+  if (radix == 10 && buf[0] == '#' && (buf[1] == 'e' || buf[1] == 'E')) {
+    Value exact = exact_decimal(buf + 2);
+    free(buf);
+    return exact;
+  }
   char *endptr;
   errno = 0;
   long long iv = strtoll(buf, &endptr, radix);

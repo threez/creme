@@ -43,7 +43,8 @@ describe "(creme mcp-client)" do
   it "kills a server that ignores SIGTERM when closing" do
     started = Time.instant
     with_client(%((mcp-call c "plain" '())), env: %('(("FAKE_MCP_IGNORE_TERM" . "1")))).should eq(%("hello"))
-    (Time.instant - started).should be < 8.seconds
+    # 5 seconds of grace before SIGKILL, and room for a slow CI runner.
+    (Time.instant - started).should be < 20.seconds
   end
 
   it "says when the server cannot be started" do

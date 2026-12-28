@@ -68,6 +68,15 @@ EXCLUDED = [
   "demo2.scm",
 ]
 
+# Compared with its timestamps blanked: every line carries the current time,
+# and the two runs can fall on either side of a second.
+TIMESTAMPED = "43-logger-levels.scm"
+
+private def comparable(path : String, output : String) : String
+  return output unless File.basename(path) == TIMESTAMPED
+  output.gsub(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/, "<time>")
+end
+
 private def load_toolchain(interp : Creme::Interpreter) : Nil
   Creme.run_source(interp, %((import (scheme lazy) (scheme eval) (scheme cxr) (creme peg) (creme regex) (creme bytecode) (creme bootstrap) (creme compiler reader) (creme compiler compiler))))
   # See src/main.cr's SELF_HOSTED_TOOLCHAIN_MARK_LOADED's own doc comment
@@ -115,7 +124,7 @@ describe "differential sweep: examples/*.scm compiled by both compilers" do
 
   files.each do |path|
     it "produces identical stdout for #{path} natively vs. self-hosted-compiled" do
-      run_bootstrap(path).should eq(run_native(path))
+      comparable(path, run_bootstrap(path)).should eq(comparable(path, run_native(path)))
     end
   end
 end
